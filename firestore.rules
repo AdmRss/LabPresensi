@@ -76,8 +76,7 @@ service cloud.firestore {
     }
 
     function sessionOpen(s) {
-      return s.get('startAt', null) == null ? s.status == 'DIBUKA'
-        : s.status != 'DITUTUP' && s.startAt <= request.time && request.time < s.endAt;
+      return s.status == 'DIBUKA';
     }
 
     function sessionUpcoming(s) {
@@ -314,7 +313,7 @@ service cloud.firestore {
       allow create: if isAsisten() && owned(request.resource.data) && request.resource.data.id == sesiId
         && request.resource.data.keys().hasOnly(['id','asistenId','kelasId','kelasNama','praktikum','lab','tanggal',
           'jamMulai','jamSelesai','status','openedAt','closedAt','createdAt','archived','slotTerdaftar','jadwalTerdaftar',
-          'startAt','endAt','lokasiId'])
+          'startAt','endAt','lokasiId','actualOpenedAt','actualClosedAt'])
         && active(kelasData(request.resource.data.kelasId)) && active(request.resource.data)
         && request.resource.data.kelasNama == kelasData(request.resource.data.kelasId).nama
         && request.resource.data.praktikum == kelasData(request.resource.data.kelasId).praktikum
@@ -332,12 +331,14 @@ service cloud.firestore {
               && newWindow(next) && validLocation(next)
               && next.jadwalTerdaftar == true && pairedSchedule(next)
               && (!old.get('jadwalTerdaftar', false) || old.tanggal == next.tanggal || pairedSchedule(old)))
-            || (old.get('startAt', null) == null && changedOnly(['status','openedAt','slotTerdaftar']) && next.status == 'DIBUKA'
-              && next.slotTerdaftar == true && iso(next.openedAt) && pairedSlot(next, true)));
+            || (changedOnly(['status','openedAt','actualOpenedAt','slotTerdaftar']) && next.status == 'DIBUKA'
+              && next.slotTerdaftar == true && iso(next.openedAt)
+              && next.actualOpenedAt == next.openedAt && pairedSlot(next, true)));
       }
       function close(old, next) {
         return sessionOpen(old) && next.status == 'DITUTUP' && iso(next.closedAt)
-          && changedOnly(['status','closedAt']) && (!old.get('slotTerdaftar', false) || pairedSlot(next, false));
+          && next.actualClosedAt == next.closedAt
+          && changedOnly(['status','closedAt','actualClosedAt']) && (!old.get('slotTerdaftar', false) || pairedSlot(next, false));
       }
       allow update: if isAsisten() && owned(resource.data) && active(resource.data)
         && (close(resource.data, request.resource.data)
@@ -364,7 +365,8 @@ service cloud.firestore {
           || (isAsisten() && resource.data.asistenId == request.auth.uid));
 
       allow create: if isPraktikan()
-        && request.resource.data.keys().hasOnly(['id','sesiId','kelasId','asistenId','praktikanUid','nama','nim','timestamp','recordedAt'])
+        && request.resource.data.keys().hasOnly(['id','sesiId','kelasId','asistenId','praktikanUid','nama','nim','timestamp','recordedAt',
+          'latitude','longitude','accuracyMeters','distanceMeters','effectiveRadiusMeters'])
         && request.resource.data.id == presensiId
         && request.resource.data.praktikanUid == request.auth.uid
         && request.resource.data.sesiId is string
@@ -376,6 +378,18 @@ service cloud.firestore {
         && kelasData(request.resource.data.kelasId).asistenId == request.resource.data.asistenId
         && request.resource.data.nama == currentUserDoc().nama.trim() && request.resource.data.nim == currentUserDoc().nim.trim()
         && isPesertaKelas(request.resource.data.kelasId)
+        && request.resource.data.latitude is number
+        && request.resource.data.latitude >= -90 && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number
+        && request.resource.data.longitude >= -180 && request.resource.data.longitude <= 180
+        && request.resource.data.accuracyMeters is number
+        && request.resource.data.accuracyMeters >= 0 && request.resource.data.accuracyMeters <= 30
+        && request.resource.data.distanceMeters is number
+        && request.resource.data.distanceMeters >= 0
+        && request.resource.data.effectiveRadiusMeters is number
+        && request.resource.data.effectiveRadiusMeters > 0
+        && request.resource.data.effectiveRadiusMeters <= 50
+        && request.resource.data.distanceMeters <= request.resource.data.effectiveRadiusMeters
         && request.resource.data.nama is string
         && request.resource.data.nim is string
         && iso(request.resource.data.timestamp) && request.resource.data.recordedAt == request.time;

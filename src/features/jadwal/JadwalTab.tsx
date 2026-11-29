@@ -1,17 +1,23 @@
+import { doc, getDoc } from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, SectionList, StyleSheet, Text, View } from 'react-native';
 
-import { effectiveSessionStatus } from '@/features/kelola/sessionClock';
-import { sessionSections } from '@/features/kelola/sessionPresentation';
-import { useScheduleClock } from '@/features/kelola/useScheduleClock';
 import { Action, Notice, ScreenHeading, ScreenState, type Tone } from '@/components/Interface';
 import { StatusBadge } from '@/components/StatusBadge';
 import { color, space, surface, type } from '@/constants/design';
-import { useStudentSchedule } from './useStudentSchedule';
+import { getCurrentLocation, type LocationSample } from '@/features/attendance/services/locationService';
+import { calculateDistanceMeters } from '@/features/attendance/utils/distance';
+import { getEffectiveAttendanceRadius, GPS_ACCURACY_THRESHOLD_METERS, MAX_ATTENDANCE_RADIUS_METERS } from '@/features/attendance/utils/geofence';
+import { validateLocationSample } from '@/features/attendance/utils/locationValidation';
+import { useAuth } from '@/features/auth/AuthContext';
+import { effectiveSessionStatus } from '@/features/kelola/sessionClock';
+import { sessionSections } from '@/features/kelola/sessionPresentation';
+import { useScheduleClock } from '@/features/kelola/useScheduleClock';
 import { attendanceTime } from '@/features/rekap/rekapService';
-import type { AppUser, Presensi, Sesi } from '@/types';
+import { db } from '@/lib/firebase';
+import type { AppUser, Kelas, Presensi, Sesi } from '@/types';
 import { mapFirebaseError } from '@/utils/firebaseError';
-import { createPresensi, subscribeToPresensi } from './services/jadwalService';
+import { createPresensi, subscribeToPresensi, subscribeToStudentSessions } from './services/jadwalService';
 
 const shortDate = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', timeZone: 'UTC' });
 const fullDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -27,10 +33,30 @@ function formatDate(value: string, formatter: Intl.DateTimeFormat) {
 }
 
 export function JadwalTab({ notificationSessionId }: { notificationSessionId?: string } = {}) {
-  const { user, sessions, classes, fromCache, error, loading, authLoading } = useStudentSchedule();
+  const { user, loading: authLoading } = useAuth();
+  const [sessions, setSessions] = useState<Sesi[]>([]);
   const now = useScheduleClock();
   const [selectedId, setSelectedId] = useState<string | null>(notificationSessionId ?? null);
-  const selectedSession = sessions.find(session => session.id === selectedId);
+  const [classes, setClasses] = useState<Kelas[]>([]);
+  const [fromCache, setFromCache] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const selectedSession = sessions.find((session) => session.id === selectedId);
+
+  useEffect(() => {
+    if (authLoading || !user || user.role !== 'PRAKTIKAN') return;
+    return subscribeToStudentSessions(
+      user.uid,
+      rows => { setSessions(rows); setError(null); },
+      (snapshotError) => {
+        setError(mapFirebaseError(snapshotError));
+        setLoading(false);
+      },
+      setLoading,
+      setClasses,
+      setFromCache,
+    );
+  }, [authLoading, user]);
 
   if (selectedSession && user?.role === 'PRAKTIKAN' && !error) {
     return <SessionDetail key={user.uid + '/' + selectedSession.id} user={user}
@@ -112,13 +138,63 @@ function SessionDetail({ user, selectedSession, onBack }: { user: AppUser; selec
   const [pending, setPending] = useState(false);
   const [reading, setReading] = useState(true);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [location, setLocation] = useState<LocationSample | null>(null);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [distanceMeters, setDistanceMeters] = useState<number | null>(null);
+  const [effectiveRadius, setEffectiveRadius] = useState(MAX_ATTENDANCE_RADIUS_METERS);
   const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
   const busy = useRef(false);
+  const now = useScheduleClock();
   useEffect(() => subscribeToPresensi(selectedSession.id, user.uid, (record, localPending) => {
     setAttendance(record);
     setPending(localPending);
     setReading(false);
   }, error => { setFeedback({ message: mapFirebaseError(error), ok: false }); setReading(false); }), [selectedSession.id, user.uid]);
+
+  const refreshLocation = async () => {
+    if (locationLoading) return;
+    setLocationLoading(true);
+    setLocationError(null);
+    setDistanceMeters(null);
+    try {
+      if (!selectedSession.lokasiId) {
+        setLocationError('Koordinat laboratorium resmi belum tersedia.');
+        return;
+      }
+      const labSnapshot = await getDoc(doc(db, 'lokasiPraktikum', selectedSession.lokasiId));
+      const lab = labSnapshot.data() as
+        | { archived?: boolean; latitude?: number; longitude?: number; radiusMeters?: number }
+        | undefined;
+      if (!labSnapshot.exists() || !lab || lab.archived ||
+          !Number.isFinite(lab.latitude) || !Number.isFinite(lab.longitude)) {
+        setLocationError('Koordinat laboratorium resmi tidak valid.');
+        return;
+      }
+      const sample = await getCurrentLocation();
+      setLocation(sample);
+      const validation = validateLocationSample(sample, {
+        maxAccuracyMeters: GPS_ACCURACY_THRESHOLD_METERS,
+        maxAgeMs: 60_000,
+      });
+      if (!validation.valid) {
+        setLocationError(validation.reason ?? 'Lokasi perangkat belum valid.');
+        return;
+      }
+      const radius = getEffectiveAttendanceRadius(lab.radiusMeters);
+      const labLatitude = lab.latitude as number;
+      const labLongitude = lab.longitude as number;
+      setEffectiveRadius(radius);
+      setDistanceMeters(calculateDistanceMeters(
+        { latitude: sample.latitude, longitude: sample.longitude },
+        { latitude: labLatitude, longitude: labLongitude },
+      ));
+    } catch (error) {
+      setLocationError(error instanceof Error ? error.message : 'Lokasi perangkat tidak dapat diperoleh.');
+    } finally {
+      setLocationLoading(false);
+    }
+  };
 
   const submitAttendance = async () => {
     if (busy.current || pending || reading) return;
@@ -146,6 +222,18 @@ function SessionDetail({ user, selectedSession, onBack }: { user: AppUser; selec
   const awaitingServer = pending || attendanceLoading;
   const confirmed = Boolean(attendance || feedback?.ok);
   const failure = feedback && !feedback.ok ? feedback.message : undefined;
+  const locationFresh = location !== null
+    && Number.isFinite(location.timestamp)
+    && now - location.timestamp >= 0
+    && now - location.timestamp <= 60_000;
+  const locationValid = distanceMeters !== null
+    && location !== null
+    && !locationError
+    && locationFresh
+    && distanceMeters <= effectiveRadius;
+  const distanceTone = distanceMeters === null ? 'neutral'
+    : distanceMeters > effectiveRadius ? 'danger'
+      : distanceMeters >= 40 ? 'warning' : 'success';
   let status: { title: string; tone: Tone; description?: string } = checkInBySessionStatus[selectedSession.status];
   if (awaitingServer) {
     status = { title: 'Menunggu konfirmasi server', tone: 'info' };
@@ -175,10 +263,39 @@ function SessionDetail({ user, selectedSession, onBack }: { user: AppUser; selec
           ))}
         </View>
       </View>
+      <View style={[surface.panel, styles.locationCard]}>
+        <Text accessibilityRole="header" style={type.heading}>Validasi lokasi</Text>
+        <Action label={locationLoading ? 'Memperbarui lokasi…' : 'Perbarui lokasi'} variant="secondary"
+          busy={locationLoading} onPress={() => void refreshLocation()} />
+        {locationError ? <Notice message={locationError} tone="danger" /> : null}
+        {location ? (
+          <View style={styles.locationInfo}>
+            <Text style={type.muted}>Akurasi GPS: {location.accuracyMeters !== null
+              ? `${Math.round(location.accuracyMeters)} m`
+              : 'Tidak tersedia'}</Text>
+            {!locationFresh ? (
+              <Notice message="Lokasi sudah kedaluwarsa. Perbarui lokasi sebelum mengirim presensi." tone="warning" />
+            ) : null}
+            {distanceMeters !== null ? (
+              <>
+                <Text style={type.title}>Jarak ke laboratorium: {Math.round(distanceMeters)} m</Text>
+                <Text style={type.body}>Radius maksimal: {Math.round(effectiveRadius)} m</Text>
+                <Notice
+                  tone={distanceTone}
+                  message={distanceMeters > effectiveRadius
+                    ? 'Status: Di luar jangkauan'
+                    : distanceMeters >= 40 ? 'Status: Mendekati batas jangkauan' : 'Status: Dalam jangkauan'} />
+              </>
+            ) : null}
+          </View>
+        ) : !locationError ? (
+          <Text style={type.muted}>Tekan “Perbarui lokasi” untuk memeriksa jarak sebelum presensi.</Text>
+        ) : null}
+      </View>
       <ScreenState title={status.title} tone={status.tone} description={status.description} loading={reading || (pending && !attendanceLoading)}>
         {failure && (confirmed || reading || awaitingServer) ? <Notice message={failure} /> : null}
         {!attendance ? <Action label="Presensi sekarang" style={styles.attendanceAction}
-          disabled={selectedSession.status !== 'DIBUKA' || pending || reading} busy={attendanceLoading} tactile onPress={() => void submitAttendance()} /> : null}
+          disabled={selectedSession.status !== 'DIBUKA' || pending || reading || !locationValid} busy={attendanceLoading} tactile onPress={() => void submitAttendance()} /> : null}
       </ScreenState>
     </ScrollView>
   );
@@ -205,5 +322,7 @@ const styles = StyleSheet.create({
   detailRow: { minHeight: 46, flexDirection: 'row', gap: space.md, alignItems: 'center', borderTopWidth: 1, borderTopColor: color.line, paddingVertical: space.sm },
   detailLabel: { flex: 2 },
   detailValue: { flex: 3 },
+  locationCard: { padding: space.inset, gap: space.sm },
+  locationInfo: { gap: space.xs },
   attendanceAction: { alignSelf: 'stretch', marginTop: space.xs },
 });
