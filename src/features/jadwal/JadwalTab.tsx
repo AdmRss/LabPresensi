@@ -1,23 +1,23 @@
+import { doc, getDoc } from 'firebase/firestore';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, SectionList, StyleSheet, Text, View } from 'react-native';
-import { doc, getDoc } from 'firebase/firestore';
 
-import { effectiveSessionStatus } from '@/features/kelola/sessionClock';
-import { sessionSections } from '@/features/kelola/sessionPresentation';
-import { useScheduleClock } from '@/features/kelola/useScheduleClock';
 import { Action, Notice, ScreenHeading, ScreenState, type Tone } from '@/components/Interface';
 import { StatusBadge } from '@/components/StatusBadge';
 import { color, space, surface, type } from '@/constants/design';
+import { getCurrentLocation, type LocationSample } from '@/features/attendance/services/locationService';
+import { calculateDistanceMeters } from '@/features/attendance/utils/distance';
+import { getEffectiveAttendanceRadius, GPS_ACCURACY_THRESHOLD_METERS, MAX_ATTENDANCE_RADIUS_METERS } from '@/features/attendance/utils/geofence';
+import { validateLocationSample } from '@/features/attendance/utils/locationValidation';
 import { useAuth } from '@/features/auth/AuthContext';
+import { effectiveSessionStatus } from '@/features/kelola/sessionClock';
+import { sessionSections } from '@/features/kelola/sessionPresentation';
+import { useScheduleClock } from '@/features/kelola/useScheduleClock';
 import { attendanceTime } from '@/features/rekap/rekapService';
+import { db } from '@/lib/firebase';
 import type { AppUser, Kelas, Presensi, Sesi } from '@/types';
 import { mapFirebaseError } from '@/utils/firebaseError';
 import { createPresensi, subscribeToPresensi, subscribeToStudentSessions } from './services/jadwalService';
-import { getCurrentLocation, type LocationSample } from '@/features/attendance/services/locationService';
-import { validateLocationSample } from '@/features/attendance/utils/locationValidation';
-import { calculateDistanceMeters } from '@/features/attendance/utils/distance';
-import { getEffectiveAttendanceRadius, GPS_ACCURACY_THRESHOLD_METERS, MAX_ATTENDANCE_RADIUS_METERS } from '@/features/attendance/utils/geofence';
-import { db } from '@/lib/firebase';
 
 const shortDate = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', timeZone: 'UTC' });
 const fullDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -145,6 +145,7 @@ function SessionDetail({ user, selectedSession, onBack }: { user: AppUser; selec
   const [effectiveRadius, setEffectiveRadius] = useState(MAX_ATTENDANCE_RADIUS_METERS);
   const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
   const busy = useRef(false);
+  const now = useScheduleClock();
   useEffect(() => subscribeToPresensi(selectedSession.id, user.uid, (record, localPending) => {
     setAttendance(record);
     setPending(localPending);
@@ -221,9 +222,14 @@ function SessionDetail({ user, selectedSession, onBack }: { user: AppUser; selec
   const awaitingServer = pending || attendanceLoading;
   const confirmed = Boolean(attendance || feedback?.ok);
   const failure = feedback && !feedback.ok ? feedback.message : undefined;
+  const locationFresh = location !== null
+    && Number.isFinite(location.timestamp)
+    && now - location.timestamp >= 0
+    && now - location.timestamp <= 60_000;
   const locationValid = distanceMeters !== null
     && location !== null
     && !locationError
+    && locationFresh
     && distanceMeters <= effectiveRadius;
   const distanceTone = distanceMeters === null ? 'neutral'
     : distanceMeters > effectiveRadius ? 'danger'
@@ -264,9 +270,12 @@ function SessionDetail({ user, selectedSession, onBack }: { user: AppUser; selec
         {locationError ? <Notice message={locationError} tone="danger" /> : null}
         {location ? (
           <View style={styles.locationInfo}>
-            <Text style={type.muted}>Akuras GPS: {location.accuracyMeters !== null
+            <Text style={type.muted}>Akurasi GPS: {location.accuracyMeters !== null
               ? `${Math.round(location.accuracyMeters)} m`
               : 'Tidak tersedia'}</Text>
+            {!locationFresh ? (
+              <Notice message="Lokasi sudah kedaluwarsa. Perbarui lokasi sebelum mengirim presensi." tone="warning" />
+            ) : null}
             {distanceMeters !== null ? (
               <>
                 <Text style={type.title}>Jarak ke laboratorium: {Math.round(distanceMeters)} m</Text>
