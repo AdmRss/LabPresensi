@@ -229,13 +229,6 @@ async function transition(id: string, uid: string, opening: boolean): Promise<Re
     return await runTransaction(db, async tx => {
       const ref = doc(db, 'sesi', id);
       const sesi = (await tx.get(ref)).data() as Sesi | undefined;
-      if (sesi?.startAt && sesi.asistenId === uid && !sesi.archived) {
-        if (opening || effectiveSessionStatus(sesi) !== 'DIBUKA') {
-          return { ok: false, code: 'INVALID_STATUS', message: 'Sesi mengikuti jadwal yang ditetapkan.' };
-        }
-        tx.update(ref, { status: 'DITUTUP', closedAt: new Date().toISOString() });
-        return { ok: true, data: undefined };
-      }
       if (!sesi || sesi.asistenId !== uid || sesi.archived ||
           sesi.status !== (opening ? 'BELUM_DIBUKA' : 'DIBUKA')) {
         return { ok: false, code: 'INVALID_STATUS', message: 'Status atau pemilik sesi sudah berubah.' };
@@ -255,8 +248,9 @@ async function transition(id: string, uid: string, opening: boolean): Promise<Re
         tx.set(day, { minutes: next, sesiId: id, opening });
       }
       const now = new Date().toISOString();
-      tx.update(ref, opening ? { status: 'DIBUKA', openedAt: now, slotTerdaftar: true }
-        : { status: 'DITUTUP', closedAt: now });
+      tx.update(ref, opening
+        ? { status: 'DIBUKA', openedAt: now, actualOpenedAt: now, slotTerdaftar: true }
+        : { status: 'DITUTUP', closedAt: now, actualClosedAt: now });
       return { ok: true, data: undefined };
     });
   } catch (error) {

@@ -62,6 +62,8 @@ export type Sesi = {
   status: SessionStatus;
   openedAt: string | null;
   closedAt: string | null;
+  actualOpenedAt?: string | null;
+  actualClosedAt?: string | null;
   createdAt: string;
 };
 
@@ -76,6 +78,11 @@ export type Presensi = {
   nama: string;
   nim: string;
   timestamp: string;
+  latitude?: number;
+  longitude?: number;
+  accuracyMeters?: number | null;
+  distanceMeters?: number;
+  effectiveRadiusMeters?: number;
 };
 
 // Collection: izin/{sesiId}_{praktikanUid}

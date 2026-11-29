@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
-
-import { Dropdown } from '@/components/Dropdown';
+import { FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { scheduledTime } from '@/features/kelola/sessionClock';
 import { useScheduleClock } from '@/features/kelola/useScheduleClock';
 import { Action, Field, FieldGroup, Notice, ScreenHeading, ScreenState } from '@/components/Interface';
@@ -18,8 +16,13 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
   const [sessions, setSessions] = useState<Sesi[]>([]);
   const now = useScheduleClock();
   const upcoming = sessions.filter(row => (row.startAt?.toMillis() ?? scheduledTime(row.tanggal, row.jamMulai)) > now);
+  const filteredUpcoming = upcoming.filter(row => {
+    const haystack = `${row.praktikum} ${row.kelasNama} ${row.lab} ${row.tanggal} ${row.jamMulai}`.toLowerCase();
+    return haystack.includes(sessionSearch.trim().toLowerCase());
+  });
   const [requests, setRequests] = useState<Izin[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState('');
+  const [sessionSearch, setSessionSearch] = useState('');
   const [reason, setReason] = useState('');
   const [fromCache, setFromCache] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -114,14 +117,30 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
                   <Text style={type.muted}>Izin dapat diajukan sebelum sesi dibuka. Saat ini belum ada sesi yang tersedia.</Text>
                 ) : (
                   <>
-                    <Dropdown label="Sesi praktikum" value={selectedSessionId} disabled={submitting}
-                      options={upcoming.map(row => ({ id: row.id, label: row.tanggal + ' ' + row.jamMulai
-                        + ' · ' + row.praktikum + ' · ' + row.kelasNama }))} onChange={setSelectedSessionId} />
+                    <Text accessibilityRole="header" style={type.label}>Cari sesi praktikum</Text>
+                    <TextInput
+                      accessibilityLabel="Cari sesi praktikum"
+                      editable={!submitting}
+                      onChangeText={setSessionSearch}
+                      placeholder="Praktikum, kelas, laboratorium, atau tanggal"
+                      placeholderTextColor={color.muted}
+                      style={styles.searchInput}
+                      value={sessionSearch} />
+                    {filteredUpcoming.length ? filteredUpcoming.map(row => (
+                      <Action
+                        key={row.id}
+                        label={`${row.tanggal} ${row.jamMulai} · ${row.praktikum} · ${row.kelasNama}`}
+                        variant={selectedSessionId === row.id ? 'primary' : 'secondary'}
+                        disabled={submitting}
+                        onPress={() => setSelectedSessionId(row.id)} />
+                    )) : (
+                      <Text style={type.muted}>Tidak ada sesi yang cocok dengan pencarian.</Text>
+                    )}
                     <FieldGroup label="Alasan izin" hint="Tulis alasan dalam 10–500 karakter.">
                       <Field accessibilityLabel="Alasan izin" editable={!submitting} maxLength={500} multiline onChangeText={setReason} value={reason} />
                       <Text style={[type.mono, styles.counter]}>{reason.trim().length}/500</Text>
                     </FieldGroup>
-                    <Text style={type.muted}>Prediksi kategori AI disertakan sebagai informasi pendukung.</Text>
+                    <Text style={type.muted}>Sentimen model EDOM bersifat eksperimental dan hanya keputusan pendukung.</Text>
                     <Action label="Kirim pengajuan" tactile busy={submitting} onPress={() => void submit()} />
                   </>
                 )}
@@ -140,7 +159,7 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
             <PermitBadge status={item.status} />
           </View>
           <Text style={type.body}>{item.alasan}</Text>
-          <Text style={type.muted}>Prediksi AI · {item.kategoriAI ?? 'Tidak tersedia'}</Text>
+          <Text style={type.muted}>Sentimen EDOM eksperimental · {item.kategoriAI ?? 'Tidak dapat dianalisis'}</Text>
         </View>
       )}
     />
@@ -150,6 +169,14 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
 const styles = StyleSheet.create({
   header: { gap: space.inset },
   form: { padding: space.inset, gap: space.inset, borderTopColor: color.cobalt, borderTopWidth: 3 },
+  searchInput: {
+    borderWidth: 1,
+    borderColor: color.fieldBorder,
+    borderRadius: 8,
+    color: color.ink,
+    paddingHorizontal: space.md,
+    paddingVertical: space.md,
+  },
   counter: { alignSelf: 'flex-end' },
   request: { padding: space.inset, gap: space.sm },
   requestHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: space.sm },
