@@ -1,4 +1,4 @@
-rules_version = '2';
+﻿rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -15,6 +15,10 @@ service cloud.firestore {
 
     function isAsisten() {
       return isSignedIn() && currentUserDoc().role == 'ASISTEN';
+    }
+
+    function isAslab() {
+      return isSignedIn() && currentUserDoc().role == 'ASISTEN LAB';
     }
 
     function isAdmin() {
@@ -185,7 +189,7 @@ service cloud.firestore {
     // ---------- users/{uid} ----------
 
     match /users/{uid} {
-      allow read: if isSignedIn() && (request.auth.uid == uid || isAsisten()
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAsisten() || isAslab()
         || (isAdmin() && resource.data.role == 'PRAKTIKAN'));
       allow get: if isAdmin() && resource == null;
 
@@ -222,7 +226,7 @@ service cloud.firestore {
     }
 
     match /katalogKelas/{id} {
-      allow read: if isAsisten() || isAdmin();
+      allow read: if isAsisten() || isAdmin() || isAslab();
       function validCatalog() {
         return request.resource.data.keys().hasOnly(['nama','praktikum','pesertaUids','archived','createdAt'])
           && text(request.resource.data.nama) && text(request.resource.data.praktikum)
@@ -236,14 +240,19 @@ service cloud.firestore {
     }
 
     match /lokasiPraktikum/{id} {
-      allow read: if isAdmin() || isAsisten() || isPraktikan();
-      
+      allow read: if isAdmin() || isAsisten() || isAslab() || isPraktikan();
+
       function validLokasi() {
         let data = request.resource.data;
-        let keys = ['nama', 'archived', 'latitude', 'longitude', 'radiusMeters', 'buildingCode', 'pointType', 'roomCenterVerified'];
+        let keys = [
+          'nama', 'praktikum', 'archived', 'latitude', 'longitude',
+          'radiusMeters', 'gracePeriodMinutes', 'buildingCode', 'pointType', 'roomCenterVerified'
+        ];
         let hasLat = data.keys().hasAll(['latitude']);
         let hasLon = data.keys().hasAll(['longitude']);
         let hasRad = data.keys().hasAll(['radiusMeters']);
+        let hasGrace = data.keys().hasAll(['gracePeriodMinutes']);
+        let hasPraktikum = data.keys().hasAll(['praktikum']);
         let hasCode = data.keys().hasAll(['buildingCode']);
         let hasType = data.keys().hasAll(['pointType']);
         let hasVerified = data.keys().hasAll(['roomCenterVerified']);
@@ -253,12 +262,14 @@ service cloud.firestore {
           && data.get('archived', false) is bool
           && ((!hasLat && !hasLon) || (hasLat && hasLon && data.latitude is number && data.latitude >= -90 && data.latitude <= 90 && data.longitude is number && data.longitude >= -180 && data.longitude <= 180))
           && (!hasRad || (data.radiusMeters is number && data.radiusMeters > 0))
+          && (!hasGrace || (data.gracePeriodMinutes is number && data.gracePeriodMinutes > 0))
+          && (!hasPraktikum || text(data.praktikum))
           && (!hasCode || data.buildingCode is string)
           && (!hasType || data.pointType is string)
           && (!hasVerified || data.roomCenterVerified is bool);
       }
 
-      allow create, update: if isAdmin() && validLokasi();
+      allow create, update: if (isAdmin() || isAslab()) && validLokasi();
       allow delete: if false;
     }
 
@@ -294,9 +305,23 @@ service cloud.firestore {
           && next.toSet().difference(old.toSet()).size() == 0
           && old.toSet().difference(next.toSet()).size() == 1));
       }
+
+      function validAslabKelasUpdate() {
+        let diffKeys = request.resource.data.diff(resource.data).affectedKeys();
+        let nextPeserta = request.resource.data.pesertaUids;
+        let nextAsprak = request.resource.data.asistenId;
+        return isAslab()
+          && diffKeys.hasOnly(['pesertaUids', 'asistenId'])
+          && nextPeserta is list
+          && nextPeserta.toSet().size() == nextPeserta.size()
+          && nextAsprak is string
+          && (nextAsprak == '' || get(/databases/$(database)/documents/users/$(nextAsprak)).data.role == 'ASISTEN');
+      }
+
       allow update: if active(resource.data) && (
         (isAsisten() && resource.data.asistenId == request.auth.uid
           && changedOnly(['pesertaUids']) && validRoster(resource.data.pesertaUids, request.resource.data.pesertaUids))
+        || validAslabKelasUpdate()
         || (isAdmin() && (
           (changedOnly(['archived']) && request.resource.data.archived == true)
           || (changedOnly(['nama','praktikum','katalogId']) && text(request.resource.data.nama)
