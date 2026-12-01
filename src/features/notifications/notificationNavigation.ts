@@ -6,6 +6,7 @@ import type { NotificationEventType, NotificationPayload } from './types';
 type Viewer = Pick<AppUser, 'uid' | 'role'>;
 const EVENT_TYPES = new Set<NotificationEventType>([
   'SESSION_OPENED', 'SCHEDULE_CHANGED', 'PERMISSION_APPROVED', 'PERMISSION_REJECTED',
+  'FINE_CREATED', 'PAYMENT_SUCCESS', 'PAYMENT_FAILED',
 ]);
 
 function isDocumentId(value: unknown): value is string {
@@ -25,6 +26,9 @@ export function parseNotificationPayload(input: unknown): NotificationPayload | 
 export function getNotificationHref(payload: NotificationPayload, viewer: Viewer | null): Href | null {
   if (!viewer || payload.recipientUid !== viewer.uid || viewer.role === 'ADMIN') return null;
   const params = { notificationEventId: payload.eventId, notificationUid: viewer.uid };
+  if (payload.eventType === 'FINE_CREATED' || payload.eventType === 'PAYMENT_SUCCESS' || payload.eventType === 'PAYMENT_FAILED') {
+    return viewer.role === 'PRAKTIKAN' ? { pathname: '/', params: { ...params, tagihanId: payload.relatedDocumentId } } : null;
+  }
 
   if (payload.eventType === 'PERMISSION_APPROVED' || payload.eventType === 'PERMISSION_REJECTED') {
     return viewer.role === 'PRAKTIKAN'

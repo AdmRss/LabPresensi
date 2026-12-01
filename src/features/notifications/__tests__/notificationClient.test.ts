@@ -5,6 +5,18 @@ import { connectNotificationLifecycle } from '../notificationLifecycle';
 import { getNotificationPermission } from '../services/notificationPermissionService';
 import { createInstallationKeyProvider, createNotificationTokenService } from '../services/notificationTokenService';
 import type { NotificationPayload } from '../types';
+import { getNotificationHref, parseNotificationPayload } from '../notificationNavigation';
+
+test('Sprint 4 payment tap opens the owner bill and rejects a different account or role', () => {
+  for (const eventType of ['FINE_CREATED', 'PAYMENT_SUCCESS', 'PAYMENT_FAILED']) {
+    const payload = parseNotificationPayload({ eventType, eventId: 'e1', recipientUid: 'p1', relatedDocumentId: 's1_p1' });
+    assert.ok(payload);
+    assert.deepEqual(getNotificationHref(payload, { uid: 'p1', role: 'PRAKTIKAN' }),
+      { pathname: '/', params: { notificationEventId: 'e1', notificationUid: 'p1', tagihanId: 's1_p1' } });
+    assert.equal(getNotificationHref(payload, { uid: 'p2', role: 'PRAKTIKAN' }), null);
+    assert.equal(getNotificationHref(payload, { uid: 'p1', role: 'ASISTEN' }), null);
+  }
+});
 
 test('P3-T05 logout blocks foreground registration until the Auth transition completes', async () => {
   let uid: string | null = 'old';

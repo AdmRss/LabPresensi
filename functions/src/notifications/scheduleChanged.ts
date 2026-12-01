@@ -1,7 +1,7 @@
 import { resolveSessionRecipients, type ClassReader } from './recipientResolver';
 import type { DocumentChange, FirestoreData, NotificationDraft } from './types';
 
-function scheduledInstant(data: FirestoreData, timestampField: string, clockField: string): number | null {
+export function scheduledInstant(data: FirestoreData, timestampField: string, clockField: string): number | null {
   const stamp = data[timestampField];
   if (stamp && typeof stamp === 'object' && 'toMillis' in stamp && typeof stamp.toMillis === 'function') {
     const milliseconds: unknown = stamp.toMillis();

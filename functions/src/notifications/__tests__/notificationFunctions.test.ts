@@ -73,6 +73,19 @@ function createHarness(send: (token: string) => Promise<void> = async () => {}) 
 
 const session = { kelasId: 'k1', asistenId: 'asisten', tanggal: '2026-11-20', jamMulai: '09:00', jamSelesai: '11:00', status: 'BELUM_DIBUKA' };
 
+test('Sprint 4 P3-T10/T12/T13 payment events reach only the bill owner once per event', async () => {
+  const { handlers, enroll, sent } = createHarness();
+  await enroll('p1', 'owner');
+  await enroll('p2', 'other');
+  for (const type of ['FINE_CREATED', 'PAYMENT_SUCCESS', 'PAYMENT_FAILED'] as const) {
+    await handlers.sendPaymentNotification(type, 'source/doc', type, 's1_p1', 'p1');
+    await handlers.sendPaymentNotification(type, 'source/doc', type, 's1_p1', 'p1');
+  }
+  assert.deepEqual(sent.map(row => [row.eventType, row.token, row.id]), [
+    ['FINE_CREATED', 'owner', 's1_p1'], ['PAYMENT_SUCCESS', 'owner', 's1_p1'], ['PAYMENT_FAILED', 'owner', 's1_p1'],
+  ]);
+});
+
 test('P3-T10 replay preserves the original audience and excludes removed recipients', async () => {
   const { handlers, enroll, sent, change, advance, setRoster } = createHarness(async (token) => {
     if (token === 'p2') throw { code: 'messaging/server-unavailable' };
