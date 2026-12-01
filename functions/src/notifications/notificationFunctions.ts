@@ -10,6 +10,11 @@ import { isDocumentId, type DocumentChange, type FirestoreData, type Notificatio
 const ANDROID_CHANNEL = 'labpresensi-activities';
 const NOTIFICATION_TITLE = 'LabPresensi';
 const NOTIFICATION_BODY = 'Buka aplikasi untuk melihat pembaruan praktikum.';
+const paymentBodies = {
+  FINE_CREATED: 'Ada tagihan denda baru. Ketuk untuk melihat rinciannya.',
+  PAYMENT_SUCCESS: 'Pembayaran denda berhasil diverifikasi.',
+  PAYMENT_FAILED: 'Pembayaran denda gagal. Ketuk untuk melihat tagihan.',
+};
 const MESSAGE_TTL_MS = 5 * 60_000;
 const RETRY_CODES = new Set([
   'messaging/server-unavailable', 'messaging/message-rate-exceeded', 'messaging/device-message-rate-exceeded',
@@ -74,7 +79,8 @@ export function createNotificationFunctions(store: NotificationStore, messaging:
         let outcome: SendOutcome = 'SENT';
         try {
           await messaging.send({ token: claim.token.token, data: { ...payload, tag: eventId },
-            notification: { title: NOTIFICATION_TITLE, body: NOTIFICATION_BODY },
+            notification: { title: NOTIFICATION_TITLE, body: Object.hasOwn(paymentBodies, draft.eventType)
+              ? paymentBodies[draft.eventType as keyof typeof paymentBodies] : NOTIFICATION_BODY },
             android: { ttl: MESSAGE_TTL_MS, notification: { channelId: ANDROID_CHANNEL, tag: eventId, visibility: 'private' } } });
         } catch (error) {
           outcome = sendOutcome(error);
@@ -88,6 +94,12 @@ export function createNotificationFunctions(store: NotificationStore, messaging:
   }
 
   return {
+    async sendPaymentNotification(eventType: keyof typeof paymentBodies, sourceDocumentPath: string,
+      sourceEventId: string, tagihanId: string, praktikanUid: string) {
+      if (!isDocumentId(tagihanId) || !isDocumentId(praktikanUid)) throw new Error('Invalid payment recipient or bill.');
+      if (await dispatch({ eventType, sourceDocumentPath, sourceEventId, relatedDocumentId: tagihanId,
+        recipientUids: [praktikanUid] })) throw new Error('Notification delivery is pending.');
+    },
     async onSessionUpdated(event: FirestoreEvent & { params: { sesiId: string } }) {
       const change = getChange(event, event.params.sesiId);
       if (!change) return;

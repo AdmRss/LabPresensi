@@ -1,7 +1,7 @@
 import type { Timestamp } from 'firebase/firestore';
 
 export type NotificationEventType = 'SESSION_OPENED' | 'SCHEDULE_CHANGED'
-  | 'PERMISSION_APPROVED' | 'PERMISSION_REJECTED';
+  | 'PERMISSION_APPROVED' | 'PERMISSION_REJECTED' | 'FINE_CREATED' | 'PAYMENT_SUCCESS' | 'PAYMENT_FAILED';
 
 export type NotificationPayload = {
   eventId: string;
