@@ -1,4 +1,4 @@
-import type { Timestamp } from 'firebase/firestore';
+import type { Timestamp } from "firebase/firestore";
 
 // ============================================================
 // SHARED TYPES - SPRINT 2
@@ -10,7 +10,7 @@ import type { Timestamp } from 'firebase/firestore';
 // ENUMS / STATUS
 // ------------------------------------------------------------
 
-export type Role = "ASISTEN" | "PRAKTIKAN" | "ADMIN";
+export type Role = "ASISTEN" | "PRAKTIKAN" | "ADMIN" | "ASISTEN LAB";
 
 export type SessionStatus = "BELUM_DIBUKA" | "DIBUKA" | "DITUTUP";
 
@@ -37,7 +37,14 @@ export type Kelas = {
   id: string;
   nama: string;
   praktikum: string;
-  asistenId: string;
+
+  // Relasi Asisten pada kelas: minimal 1, maksimal 2 UID.
+  asistenUids?: string[];
+
+  // Sementara untuk kompatibilitas dengan dokumen Firestore lama.
+  // Hapus setelah seluruh dokumen kelas selesai dimigrasikan.
+  asistenId?: string;
+
   pesertaUids: string[];
   createdAt: string;
 };

@@ -233,7 +233,7 @@ export function AslabTransferTab() {
               <Stamp label={`${k.pesertaUids?.length ?? 0} peserta`} />
             </View>
             <Text style={type.muted}>
-              Asprak: {usersById.get(k.asistenId)?.nama ?? (k.asistenId || 'Belum ada')}
+              Asprak: {usersById.get(k.asistenId ?? '')?.nama ?? (k.asistenId ?? 'Belum ada')}
             </Text>
           </View>
         ))}

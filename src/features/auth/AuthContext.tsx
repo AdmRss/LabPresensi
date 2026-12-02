@@ -1,4 +1,10 @@
 import {
+  onAuthStateChanged,
+  signOut,
+  type User as FirebaseUser,
+} from "firebase/auth";
+import { doc, getDoc } from "firebase/firestore";
+import {
   createContext,
   useCallback,
   useContext,
@@ -7,14 +13,12 @@ import {
   useRef,
   useState,
   type ReactNode,
-} from 'react';
-import { onAuthStateChanged, signOut, type User as FirebaseUser } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+} from "react";
 
-import { waitForRegistration } from './authService';
-import { auth, db } from '@/lib/firebase';
-import type { AppUser } from '@/types';
-import { mapFirebaseError } from '@/utils/firebaseError';
+import { auth, db } from "@/lib/firebase";
+import type { AppUser } from "@/types";
+import { mapFirebaseError } from "@/utils/firebaseError";
+import { waitForRegistration } from "./authService";
 
 export type AuthContextValue = {
   user: AppUser | null;
@@ -28,13 +32,13 @@ export type AuthContextValue = {
 };
 
 type ProfileLoadResult =
-  | { state: 'found'; profile: AppUser }
-  | { state: 'missing' }
-  | { state: 'error'; error: unknown };
+  | { state: "found"; profile: AppUser }
+  | { state: "missing" }
+  | { state: "error"; error: unknown };
 
 const PROFILE_RETRY_DELAYS_MS = [0, 300, 700];
 const PROFILE_MISSING_MESSAGE =
-  'Profil pengguna tidak ditemukan atau tidak valid. Anda telah dikeluarkan. Silakan daftar ulang atau hubungi asisten.';
+  "Profil pengguna tidak ditemukan atau tidak valid. Anda telah dikeluarkan. Silakan daftar ulang atau hubungi asisten.";
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
@@ -45,21 +49,30 @@ function wait(milliseconds: number): Promise<void> {
 }
 
 function parseAppUser(uid: string, raw: unknown): AppUser | null {
-  if (typeof raw !== 'object' || raw === null) {
+  if (typeof raw !== "object" || raw === null) {
     return null;
   }
 
   const data = raw as Record<string, unknown>;
-  const nama = typeof data.nama === 'string' ? data.nama.trim() : '';
-  const email = typeof data.email === 'string' ? data.email.trim() : '';
-  const role = data.role === 'ASISTEN' || data.role === 'PRAKTIKAN' || data.role === 'ADMIN' ? data.role : null;
-  const nim = typeof data.nim === 'string' && data.nim.trim().length > 0 ? data.nim.trim() : null;
+  const nama = typeof data.nama === "string" ? data.nama.trim() : "";
+  const email = typeof data.email === "string" ? data.email.trim() : "";
+  const nim =
+    typeof data.nim === "string" && data.nim.trim().length > 0
+      ? data.nim.trim()
+      : null;
+  const role =
+    data.role === "ASISTEN" ||
+    data.role === "PRAKTIKAN" ||
+    data.role === "ADMIN" ||
+    data.role === "ASISTEN LAB"
+      ? data.role
+      : null;
 
   if (!nama || !email || !role) {
     return null;
   }
 
-  if (role === 'PRAKTIKAN' && !nim) {
+  if (role === "PRAKTIKAN" && !nim) {
     return null;
   }
 
@@ -69,7 +82,7 @@ function parseAppUser(uid: string, raw: unknown): AppUser | null {
     email,
     role,
     nim,
-    createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
+    createdAt: typeof data.createdAt === "string" ? data.createdAt : "",
   };
 }
 
@@ -85,22 +98,26 @@ async function readProfileWithRetry(uid: string): Promise<ProfileLoadResult> {
     }
 
     try {
-      const snapshot = await getDoc(doc(db, 'users', uid));
+      const snapshot = await getDoc(doc(db, "users", uid));
 
       if (snapshot.exists()) {
         const profile = parseAppUser(uid, snapshot.data());
-        return profile ? { state: 'found', profile } : { state: 'missing' };
+        return profile ? { state: "found", profile } : { state: "missing" };
       }
-      if (snapshot.metadata.fromCache) return { state: 'error', error: { code: 'unavailable' } };
+      if (snapshot.metadata.fromCache)
+        return { state: "error", error: { code: "unavailable" } };
     } catch (error) {
-      return { state: 'error', error };
+      return { state: "error", error };
     }
   }
 
-  return { state: 'missing' };
+  return { state: "missing" };
 }
 
-export function AuthProvider({ children, wrapSignOut }: {
+export function AuthProvider({
+  children,
+  wrapSignOut,
+}: {
   children: ReactNode;
   wrapSignOut?: (uid: string, leave: () => Promise<void>) => Promise<void>;
 }) {
@@ -125,14 +142,14 @@ export function AuthProvider({ children, wrapSignOut }: {
         return;
       }
 
-      if (result.state === 'found') {
+      if (result.state === "found") {
         setUser(result.profile);
         setNotice(null);
         setLoading(false);
         return;
       }
 
-      if (result.state === 'missing') {
+      if (result.state === "missing") {
         setUser(null);
         setNotice(PROFILE_MISSING_MESSAGE);
         setLoading(false);
@@ -162,7 +179,8 @@ export function AuthProvider({ children, wrapSignOut }: {
       auth,
       (firebaseUser) => {
         const currentGeneration = ++generation;
-        const isCurrent = () => isMountedRef.current && currentGeneration === generation;
+        const isCurrent = () =>
+          isMountedRef.current && currentGeneration === generation;
 
         if (!firebaseUser) {
           setUser(null);
@@ -199,7 +217,10 @@ export function AuthProvider({ children, wrapSignOut }: {
       return;
     }
 
-    await loadProfile(firebaseUser, () => isMountedRef.current && auth.currentUser?.uid === firebaseUser.uid);
+    await loadProfile(
+      firebaseUser,
+      () => isMountedRef.current && auth.currentUser?.uid === firebaseUser.uid,
+    );
   }, [loadProfile]);
 
   const logout = useCallback(async () => {
@@ -235,10 +256,8 @@ export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
 
   if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
+    throw new Error("useAuth must be used within an AuthProvider");
   }
 
   return context;
 }
-
-
