@@ -1,4 +1,4 @@
-﻿rules_version = '2';
+rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -471,6 +471,16 @@ service cloud.firestore {
           .hasOnly(['status', 'diputuskanOleh', 'waktuKeputusan']);
 
       allow delete: if false;
+    }
+
+    match /tagihanDenda/{tagihanId} {
+      allow read: if isPraktikan() && resource.data.praktikanUid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /transaksiPembayaran/{transaksiId} {
+      allow read: if isPraktikan() && resource.data.praktikanUid == request.auth.uid;
+      allow create, update, delete: if false;
     }
 
   }

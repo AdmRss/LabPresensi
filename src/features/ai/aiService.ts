@@ -13,14 +13,23 @@ export type AiClassificationResult =
   | { ok: true; kategori: string | null; result: LocalSentimentResult }
   | { ok: false; code: 'EMPTY_INPUT' | 'UNKNOWN_VOCABULARY' | 'MODEL_ERROR'; message: string };
 
-const classifier = createSentimentClassifier(sentimentModel);
+let classifier: ReturnType<typeof createSentimentClassifier> | null = null;
+try {
+  classifier = createSentimentClassifier(sentimentModel);
+} catch {
+  classifier = null;
+}
 
 export async function classifyReason(alasan: string): Promise<AiClassificationResult> {
   const trimmed = typeof alasan === 'string' ? alasan.trim() : '';
+  if (!trimmed) {
+    return { ok: false, code: 'EMPTY_INPUT', message: 'Alasan izin kosong sehingga tidak dapat diklasifikasi.' };
+  }
+  if (!classifier) {
+    return { ok: false, code: 'MODEL_ERROR',
+      message: 'Model sentimen tidak dapat dijalankan. Keputusan tetap dapat dilakukan secara manual.' };
+  }
   try {
-    if (!trimmed) {
-      return { ok: false, code: 'EMPTY_INPUT', message: 'Alasan izin kosong sehingga tidak dapat diklasifikasi.' };
-    }
     const result = classifier(trimmed) as LocalSentimentResult;
     if (result.status === 'unknown_vocabulary' || result.label === null) {
       return { ok: false, code: 'UNKNOWN_VOCABULARY',
