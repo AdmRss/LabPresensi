@@ -99,7 +99,7 @@ export function PraktikanDashboard({
                 onOpen={() => onOpenSession(activeSession.id)}
                 onMap={activeLocationId ? () => onOpenMap(activeLocationId) : undefined} />
             ) : (
-              <ScreenState title="Tidak ada sesi yang sedang berlangsung" description="Presensi dapat digunakan setelah asisten membuka sesi." />
+              <ScreenState title="Tidak ada sesi yang sedang berlangsung" description="Presensi tersedia saat sesi dibuka. Sesi terjadwal dibuka otomatis pada jam mulai." />
             )}
           </View>
 
@@ -198,9 +198,9 @@ export function AsistenDashboard({ onOpenKelola, onOpenRekap, onOpenIzin }: {
 
   return (
     <ScrollView contentContainerStyle={surface.page}>
-      <ScreenHeading title="Beranda asisten" />
-      {error ? <ScreenState title="Ringkasan asisten tidak tersedia" description={error} tone="danger" />
-        : loading ? <ScreenState title="Memuat ringkasan asisten…" loading /> : (
+      <ScreenHeading title="Beranda Asprak" />
+      {error ? <ScreenState title="Ringkasan Asprak tidak tersedia" description={error} tone="danger" />
+        : loading ? <ScreenState title="Memuat ringkasan Asprak…" loading /> : (
         <>
           <View style={styles.summaryGrid}>
             <SummaryCard label="Laboratorium" value={laboratories} />

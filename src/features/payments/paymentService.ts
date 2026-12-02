@@ -1,6 +1,6 @@
 import { collection, onSnapshot, query, Timestamp, where } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
-import { app, auth, db } from '@/lib/firebase';
+import { app, auth, db, localEmulators } from '@/lib/firebase';
 
 export type PaymentStatus = 'pending' | 'success' | 'failed';
 export type PaymentRow = {
@@ -32,9 +32,16 @@ export function subscribePayments(path: string, history: boolean, uid: string,
 
 export async function getCheckoutUrl(billId: string, uid: string) {
   if (auth.currentUser?.uid !== uid) throw new Error('Akun telah berubah.');
-  const create = httpsCallable<{ tagihanId: string }, { checkoutUrl: string }>(getFunctions(app), 'createPaymentTransaction');
+  const create = httpsCallable<{ tagihanId: string }, { checkoutUrl: string; mode?: 'mock' | 'sandbox' }>(
+    getFunctions(app, 'us-central1'), 'createPaymentTransaction',
+  );
   const { data } = await create({ tagihanId: billId });
-  if (auth.currentUser?.uid !== uid || typeof data.checkoutUrl !== 'string' ||
-    !/^https:\/\/app\.sandbox\.midtrans\.com\/snap\//.test(data.checkoutUrl)) throw new Error('Checkout tidak tersedia.');
-  return data.checkoutUrl;
+  if (auth.currentUser?.uid !== uid || typeof data.checkoutUrl !== 'string') throw new Error('Checkout tidak tersedia.');
+  if (localEmulators && data.mode === 'mock') {
+    const match = /^https:\/\/checkout\.labpresensi\.invalid\/(mock-[0-9a-f-]{36})$/.exec(data.checkoutUrl);
+    if (match) return { mode: 'mock' as const, orderId: match[1] };
+  } else if (/^https:\/\/app\.sandbox\.midtrans\.com\/snap\//.test(data.checkoutUrl)) {
+    return { mode: 'sandbox' as const, url: data.checkoutUrl };
+  }
+  throw new Error('Checkout tidak tersedia.');
 }

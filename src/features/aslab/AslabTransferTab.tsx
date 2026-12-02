@@ -5,7 +5,7 @@ import { collection, getDocs, onSnapshot, query, where } from 'firebase/firestor
 import { Dropdown } from '@/components/Dropdown';
 import { Action, Notice, ScreenHeading, ScreenState, Segments, Stamp } from '@/components/Interface';
 import { Sheet } from '@/components/Sheet';
-import { color, space, surface, type } from '@/constants/design';
+import { space, surface, type } from '@/constants/design';
 import { db } from '@/lib/firebase';
 import type { AppUser, Kelas } from '@/types';
 import { mapFirebaseError } from '@/utils/firebaseError';
@@ -154,6 +154,8 @@ export function AslabTransferTab() {
   };
 
   const selectedMember = selectedMemberUid ? usersById.get(selectedMemberUid) : undefined;
+  const replacementUid = toKelas?.asistenId;
+  const replacementName = replacementUid ? usersById.get(replacementUid)?.nama ?? replacementUid : null;
 
   return (
     <>
@@ -182,13 +184,13 @@ export function AslabTransferTab() {
           />
         ) : (
           <View style={[surface.panel, styles.card]}>
-            <Text style={type.title}>Form Pemindahan Antar-Kelas / Lab</Text>
+            <Text style={type.title}>Pilih kelas dan anggota</Text>
             <Text style={type.muted}>
-              Jadwal praktikum pada koleksi sesi tidak akan diubah saat pemindahan dilakukan.
+              {mode === 'PRAKTIKAN' ? 'Peserta akan berpindah ke kelas tujuan.' : 'Jika kelas tujuan sudah memiliki Asprak, kedua Asprak akan bertukar kelas.'}
             </Text>
 
             <Dropdown
-              label="Kelas / Lab asal"
+              label="Kelas asal"
               value={fromKelasId}
               disabled={saving}
               options={(kelasList ?? []).map(k => ({ id: k.id, label: `${k.praktikum} · ${k.nama}` }))}
@@ -208,7 +210,7 @@ export function AslabTransferTab() {
             />
 
             <Dropdown
-              label="Kelas / Lab tujuan"
+              label="Kelas tujuan"
               value={toKelasId}
               disabled={saving || !fromKelasId}
               options={targetKelasOptions}
@@ -220,7 +222,7 @@ export function AslabTransferTab() {
 
             <Action
               label="Tinjau & konfirmasi pemindahan"
-              disabled={saving || !fromKelasId || !toKelasId || !selectedMemberUid}
+              disabled={saving || !fromKelas || !toKelas || !memberOptions.some(member => member.id === selectedMemberUid)}
               onPress={openConfirmation}
             />
           </View>
@@ -228,10 +230,8 @@ export function AslabTransferTab() {
 
         {(kelasList ?? []).map(k => (
           <View key={k.id} style={[surface.panel, styles.card]}>
-            <View style={styles.rowHeader}>
-              <Text style={type.title}>{k.praktikum} · {k.nama}</Text>
-              <Stamp label={`${k.pesertaUids?.length ?? 0} peserta`} />
-            </View>
+            <Text style={type.title}>{k.praktikum} · {k.nama}</Text>
+            <Stamp label={`${k.pesertaUids?.length ?? 0} peserta`} />
             <Text style={type.muted}>
               Asprak: {usersById.get(k.asistenId)?.nama ?? (k.asistenId || 'Belum ada')}
             </Text>
@@ -247,7 +247,8 @@ export function AslabTransferTab() {
           footer={
             <>
               <Action label="Batal" variant="secondary" disabled={saving} onPress={() => setConfirmOpen(false)} />
-              <Action label="Konfirmasi pindah" busy={saving} onPress={() => void executeTransfer()} />
+              <Action label={mode === 'ASPRAK' && replacementName ? 'Konfirmasi pertukaran' : 'Konfirmasi pindah'}
+                busy={saving} onPress={() => void executeTransfer()} />
             </>
           }
         >
@@ -262,8 +263,13 @@ export function AslabTransferTab() {
             <Text style={type.body}>
               Ke: {toKelas ? `${toKelas.praktikum} · ${toKelas.nama}` : toKelasId}
             </Text>
+            {mode === 'ASPRAK' && replacementName
+              ? <Notice tone="warning" message={`${replacementName} akan menjadi Asprak kelas asal.`} />
+              : null}
             <Text style={type.muted}>
-              Catatan: Tanggal dan jam jadwal praktikum pada sesi tidak berubah.
+              {mode === 'ASPRAK'
+                ? 'Penanggung jawab kelas berubah. Sesi yang sudah dibuat tetap tercatat atas nama Asprak sebelumnya.'
+                : 'Keanggotaan kelas berubah. Jadwal sesi tetap sama.'}
             </Text>
           </View>
         </Sheet>
@@ -274,6 +280,5 @@ export function AslabTransferTab() {
 
 const styles = StyleSheet.create({
   card: { padding: space.inset, gap: space.sm, marginBottom: space.sm },
-  rowHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.xs },
 });
 

@@ -34,6 +34,8 @@ yarn-error.*
 .env
 .env.*
 !.env.example
+!.env.android-emulator.example
+!functions/.env.local.example
 
 # typescript
 *.tsbuildinfo

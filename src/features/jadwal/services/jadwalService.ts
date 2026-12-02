@@ -189,20 +189,16 @@ export async function createPresensi(
       effectiveRadiusMeters: effectiveRadius,
     };
     await runTransaction(db, async transaction => {
-      const existing = await transaction.get(presensiRef);
-      if (existing.exists()) throw new Error('ALREADY_CHECKED_IN');
       const liveSession = await transaction.get(doc(db, 'sesi', latestSession.id));
       const live = liveSession.data() as Sesi | undefined;
       if (!live || live.archived || effectiveSessionStatus(live) !== 'DIBUKA') {
         throw new Error('SESSION_CLOSED_DURING_ATTENDANCE');
       }
+      // Firestore Rules allow only creation at this ID and reject duplicate writes.
       transaction.set(presensiRef, { ...data, recordedAt: serverTimestamp() });
     });
     return { ok: true, data };
   } catch (error) {
-    if ((error as Error).message === 'ALREADY_CHECKED_IN') {
-      return { ok: false, code: 'ALREADY_CHECKED_IN', message: 'Anda sudah melakukan presensi pada sesi ini.' };
-    }
     if ((error as Error).message === 'SESSION_CLOSED_DURING_ATTENDANCE') {
       return { ok: false, code: 'SESSION_NOT_OPEN', message: 'Sesi ditutup saat presensi sedang divalidasi.' };
     }

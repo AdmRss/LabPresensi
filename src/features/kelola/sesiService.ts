@@ -230,7 +230,7 @@ async function transition(id: string, uid: string, opening: boolean): Promise<Re
       const ref = doc(db, 'sesi', id);
       const sesi = (await tx.get(ref)).data() as Sesi | undefined;
       if (!sesi || sesi.asistenId !== uid || sesi.archived ||
-          sesi.status !== (opening ? 'BELUM_DIBUKA' : 'DIBUKA')) {
+          (opening ? !!sesi.startAt || sesi.status !== 'BELUM_DIBUKA' : effectiveSessionStatus(sesi) !== 'DIBUKA')) {
         return { ok: false, code: 'INVALID_STATUS', message: 'Status atau pemilik sesi sudah berubah.' };
       }
       if (opening) {

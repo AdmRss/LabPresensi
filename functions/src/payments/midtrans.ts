@@ -3,6 +3,11 @@ import { positiveRupiah } from './fines';
 
 export type PaymentStatus = 'pending' | 'success' | 'failed';
 export class InvalidNotification extends Error {}
+export type PaymentGateway = {
+  mode: 'mock' | 'sandbox';
+  checkout(order: string, amount: number): Promise<string>;
+  status(order: string, amount: number): Promise<{ status: PaymentStatus | null; gatewayState: string }>;
+};
 
 export function signedOrder(body: unknown, key: string) {
   if (!key) throw new Error('Secret Sandbox belum tersedia.');
@@ -31,11 +36,12 @@ export function gatewayStatus(data: Record<string, unknown>): PaymentStatus | nu
   }
 }
 
-export function sandboxGateway(key: string, request: typeof fetch = fetch) {
+export function sandboxGateway(key: string, request: typeof fetch = fetch): PaymentGateway {
   if (!key) throw new Error('Secret Sandbox belum tersedia.');
   const headers = { Authorization: 'Basic ' + Buffer.from(key + ':').toString('base64'),
     Accept: 'application/json', 'Content-Type': 'application/json' };
   return {
+    mode: 'sandbox',
     async checkout(order: string, amount: number) {
       if (!positiveRupiah(amount)) throw new Error('Nominal tidak valid.');
       const response = await request('https://app.sandbox.midtrans.com/snap/v1/transactions', {
@@ -59,6 +65,18 @@ export function sandboxGateway(key: string, request: typeof fetch = fetch) {
         !/^\d+(\.00)?$/.test(data.gross_amount) || Number(data.gross_amount) !== amount ||
         (data.currency != null && data.currency !== 'IDR')) throw new Error('Transaksi Sandbox tidak cocok.');
       return { status: gatewayStatus(data), gatewayState: String(data.transaction_status) };
+    },
+  };
+}
+
+export function mockGateway(): PaymentGateway {
+  return {
+    mode: 'mock',
+    async checkout(order) {
+      return 'https://checkout.labpresensi.invalid/' + order;
+    },
+    async status() {
+      return { status: 'success', gatewayState: 'settlement' };
     },
   };
 }

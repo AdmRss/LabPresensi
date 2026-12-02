@@ -3,12 +3,10 @@ import { FieldValue, Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { HttpsError } from 'firebase-functions/v2/https';
 import { isDocumentId } from '../notifications/types';
 import { positiveRupiah, type PaymentCollections } from './fines';
-import { InvalidNotification, signedOrder, type sandboxGateway } from './midtrans';
-
-type Gateway = ReturnType<typeof sandboxGateway>;
+import { InvalidNotification, signedOrder, type PaymentGateway } from './midtrans';
 const checkoutLifetime = 24 * 60 * 60_000;
 
-export async function createPaymentTransaction(db: Firestore, paths: PaymentCollections, gateway: Gateway,
+export async function createPaymentTransaction(db: Firestore, paths: PaymentCollections, gateway: PaymentGateway,
   uid: string | undefined, input: unknown) {
   if (!isDocumentId(uid)) throw new HttpsError('unauthenticated', 'Silakan masuk kembali.');
   if (!input || typeof input !== 'object' || !('tagihanId' in input) || !isDocumentId(input.tagihanId) ||
@@ -29,13 +27,16 @@ export async function createPaymentTransaction(db: Firestore, paths: PaymentColl
     if (leave.get('status') === 'DITERIMA') throw new HttpsError('failed-precondition', 'Izin diterima. Tagihan perlu ditinjau.');
     const prior = row.activeOrderId ? await tx.get(orders.doc(row.activeOrderId)) : null;
     if (prior && !prior.exists) throw new Error('Referensi transaksi tidak ditemukan.');
+    if (prior && prior.id.startsWith('mock-') !== (gateway.mode === 'mock')) {
+      throw new HttpsError('failed-precondition', 'Gunakan data emulator yang baru saat mengganti mode pembayaran.');
+    }
     const previous = prior?.data();
     const now = Date.now();
     if (previous && (previous.tagihanId !== bill.id || previous.praktikanUid !== uid || previous.nominal !== row.nominal)) {
       throw new Error('Referensi transaksi tidak cocok.');
     }
     const renew = !previous || ['expire', 'cancel'].includes(previous.gatewayState);
-    const order = renew ? orders.doc(randomUUID()) : prior!.ref;
+    const order = renew ? orders.doc(gateway.mode === 'mock' ? 'mock-' + randomUUID() : randomUUID()) : prior!.ref;
     if (!renew && previous?.checkoutUrl && previous.checkoutExpiresAt.toMillis() > now) {
       return { order, amount: row.nominal, url: String(previous.checkoutUrl) };
     }
@@ -74,9 +75,10 @@ export async function createPaymentTransaction(db: Firestore, paths: PaymentColl
   }
 }
 
-export async function processPaymentWebhook(db: Firestore, paths: PaymentCollections, key: string,
-  gateway: Gateway, body: unknown) {
-  const { order, amount } = signedOrder(body, key);
+export async function processPaymentWebhook(db: Firestore, paths: PaymentCollections, signatureSecret: string,
+  gateway: PaymentGateway, body: unknown) {
+  const { order, amount } = signedOrder(body, signatureSecret);
+  if (order.startsWith('mock-') !== (gateway.mode === 'mock')) throw new InvalidNotification();
   const ref = db.collection(paths.payments).doc(order);
   const snapshot = await ref.get();
   if (!snapshot.exists) return; // Other orders may use the same merchant notification URL.

@@ -3,8 +3,11 @@ import { StyleSheet, View, Text, ScrollView, TouchableOpacity } from 'react-nati
 import { Map, Camera, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
 import * as Location from 'expo-location';
 import { Action, ScreenHeading } from '@/components/Interface';
+import { StatusBadge } from '@/components/StatusBadge';
 import { color, space, type } from '@/constants/design';
 import { subscribeCatalog, type LokasiPraktikum } from '@/features/kelola/kelolaService';
+import { effectiveSessionStatus, scheduledTime } from '@/features/kelola/sessionClock';
+import { useScheduleClock } from '@/features/kelola/useScheduleClock';
 import { collection, onSnapshot, query } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import type { Sesi } from '@/types';
@@ -22,6 +25,7 @@ export function MapsTab({ initialLocationId }: { initialLocationId?: string } = 
   const [locationStatus, setLocationStatus] = useState<string>('Lokasi belum dimuat');
   const [isLocating, setIsLocating] = useState(false);
   const cameraRef = useRef<CameraRef>(null);
+  const now = useScheduleClock();
 
   useEffect(() => {
     let locUnsub = () => {};
@@ -80,7 +84,7 @@ export function MapsTab({ initialLocationId }: { initialLocationId?: string } = 
 
       const coords: [number, number] = [position.coords.longitude, position.coords.latitude];
       setUserCoords(coords);
-      setLocationStatus('Posisi GPS aktif');
+      setLocationStatus('Posisi terakhir ditampilkan');
       setIsLocating(false);
 
       if (cameraRef.current) {
@@ -97,9 +101,15 @@ export function MapsTab({ initialLocationId }: { initialLocationId?: string } = 
   };
 
   const selectedLocation = locations.find((l) => l.id === selectedLocationId);
-  const filteredSessions = selectedLocationId
-    ? sessions.filter((s) => s.lokasiId === selectedLocationId)
-    : [];
+  const filteredSessions = sessions
+    .filter(session => session.lokasiId === selectedLocationId)
+    .map(session => ({
+      session,
+      start: session.startAt?.toMillis() ?? scheduledTime(session.tanggal, session.jamMulai),
+      status: effectiveSessionStatus(session, now),
+    }))
+    .filter(({ start, status }) => status === 'DIBUKA' || (status === 'BELUM_DIBUKA' && start > now))
+    .sort((a, b) => Number(b.status === 'DIBUKA') - Number(a.status === 'DIBUKA') || a.start - b.start);
 
   return (
     <View style={styles.container}>
@@ -200,7 +210,9 @@ export function MapsTab({ initialLocationId }: { initialLocationId?: string } = 
                       {selectedLocation.buildingCode ? `Gedung: ${selectedLocation.buildingCode}` : 'Referensi Gedung E'}
                     </Text>
                     <Text style={[type.muted, styles.coords]}>
-                      Lat: {selectedLocation.latitude ?? -7.0482375}, Lon: {selectedLocation.longitude ?? 110.440765625}
+                      {selectedLocation.latitude != null && selectedLocation.longitude != null
+                        ? `Lat: ${selectedLocation.latitude}, Lon: ${selectedLocation.longitude}`
+                        : 'Koordinat lab belum tersedia.'}
                     </Text>
                   </View>
                 )}
@@ -209,13 +221,13 @@ export function MapsTab({ initialLocationId }: { initialLocationId?: string } = 
 
                 <Text style={[type.title, styles.sectionTitle]}>Sesi Praktikum di Lokasi Ini</Text>
                 {filteredSessions.length === 0 ? (
-                  <Text style={type.muted}>Belum ada sesi praktikum aktif untuk lokasi ini.</Text>
+                  <Text style={type.muted}>Belum ada sesi yang berlangsung atau akan datang di lokasi ini.</Text>
                 ) : (
-                  filteredSessions.map((sesi) => (
+                  filteredSessions.map(({ session: sesi, status }) => (
                     <View key={sesi.id} style={styles.sessionCard}>
                       <Text style={type.title}>{sesi.praktikum} - {sesi.kelasNama}</Text>
                       <Text style={type.body}>Tanggal: {sesi.tanggal} ({sesi.jamMulai} - {sesi.jamSelesai})</Text>
-                      <Text style={type.muted}>Status: {sesi.status}</Text>
+                      <StatusBadge status={status} />
                     </View>
                   ))
                 )}

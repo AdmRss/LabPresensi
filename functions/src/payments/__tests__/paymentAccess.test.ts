@@ -8,11 +8,11 @@ import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth, signInWit
 import { collection, connectFirestoreEmulator, doc, getDocFromServer, getDocsFromServer, getFirestore,
   query, updateDoc, where } from 'firebase/firestore';
 
-// Run only against the integration proposal, with disposable local emulators.
+// Run against the repository rules with disposable local emulators.
 const host = /^127\.0\.0\.1:(\d+)$/.exec(process.env.FIRESTORE_EMULATOR_HOST ?? '');
 const accountsHost = /^127\.0\.0\.1:(\d+)$/.exec(process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '');
 test('P3-T08/T14 kepemilikan, larangan menulis dan riwayat setelah membuka ulang client', {
-  skip: !host || !accountsHost || process.env.P3_TEST_PROPOSED_RULES !== '1',
+  skip: !host || !accountsHost,
 }, async t => {
   const projectId = 'demo-labpresensi';
   const admin = adminApp({ projectId }, randomUUID());

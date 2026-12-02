@@ -13,8 +13,8 @@ export function todayWib(now = new Date()): Date {
 
 export const scheduledTime = (date: string, clock: string) => Date.parse(date + 'T' + clock + ':00+07:00');
 
-export function effectiveSessionStatus(session: Sesi, _now = Date.now()): Sesi['status'] {
-  // The database status is authoritative. Scheduled timestamps describe the
-  // planned window, while opening and closing determine the actual lifecycle.
-  return session.status;
+export function effectiveSessionStatus(session: Sesi, now = Date.now()): Sesi['status'] {
+  if (session.status === 'DITUTUP' || !session.startAt || !session.endAt) return session.status;
+  if (now >= session.endAt.toMillis()) return 'DITUTUP';
+  return now >= session.startAt.toMillis() ? 'DIBUKA' : 'BELUM_DIBUKA';
 }

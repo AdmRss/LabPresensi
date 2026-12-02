@@ -7,6 +7,7 @@ import { Action } from '@/components/Interface';
 import { Sheet } from '@/components/Sheet';
 import { radius, space, touch, type } from '@/constants/design';
 import { useAuth } from '@/features/auth/AuthContext';
+import { roleLabels } from '@/features/auth/roleLabels';
 import { useNotificationFeedback } from '@/features/notifications/NotificationRuntime';
 
 export function AppHeader() {
@@ -17,7 +18,6 @@ export function AppHeader() {
   if (!user) return null;
 
   const hasNotifications = user.role === 'PRAKTIKAN' || user.role === 'ASISTEN';
-  const role = user.role === 'ASISTEN' ? 'Asisten' : user.role === 'ADMIN' ? 'Admin' : 'Praktikan';
 
   const closeNotifications = () => setNotificationsVisible(false);
 
@@ -30,7 +30,7 @@ export function AppHeader() {
         <View style={styles.userInfo}>
           <Text style={[type.title, styles.name]}>{user.nama}</Text>
           <View style={styles.userMeta}>
-            <Text style={[type.label, styles.role]}>{role}</Text>
+            <Text style={[type.label, styles.role]}>{roleLabels[user.role]}</Text>
             {user.nim ? <Text style={[type.mono, styles.headerMeta]}>NIM {user.nim}</Text> : null}
           </View>
         </View>

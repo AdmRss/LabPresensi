@@ -61,12 +61,12 @@ export function AsistenTabs({ notificationSessionId }: { notificationSessionId?:
             {section === 'PETA' ? <MapsTab /> : null}
           </>
         ) : null}
-        {activeTab === 'PROFIL' ? <AccountProfile user={user} role="Asisten" /> : null}
+        {activeTab === 'PROFIL' ? <AccountProfile user={user} /> : null}
       </View>
       <Segments items={TABS} selected={activeTab} onChange={tab => {
         if (tab !== activeTab) setSessionId(undefined);
         setActiveTab(tab);
-      }} placement="bottom" label="Navigasi asisten" />
+      }} placement="bottom" label="Navigasi Asprak" />
     </View>
   );
 }

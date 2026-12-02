@@ -26,6 +26,7 @@ function PaymentList({ bills, payments, initialBillId, uid }: Props & { uid: str
   const [errorPath, setErrorPath] = useState<string>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [mockOrder, setMockOrder] = useState<{ billId: string; orderId: string }>();
   const checkingOut = useRef(false);
   const mounted = useRef(false);
   const history = section === 'payments';
@@ -45,9 +46,12 @@ function PaymentList({ bills, payments, initialBillId, uid }: Props & { uid: str
     checkingOut.current = true;
     setBusy(true);
     setError('');
+    setMockOrder(undefined);
     try {
-      const url = await getCheckoutUrl(id, uid);
-      if (mounted.current) await openBrowserAsync(url, { windowName: '_self' });
+      const checkout = await getCheckoutUrl(id, uid);
+      if (!mounted.current) return;
+      if (checkout.mode === 'mock') setMockOrder({ billId: id, orderId: checkout.orderId });
+      else await openBrowserAsync(checkout.url, { windowName: '_self' });
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : 'Checkout belum tersedia. Silakan coba lagi.');
     } finally {
@@ -81,6 +85,8 @@ function PaymentList({ bills, payments, initialBillId, uid }: Props & { uid: str
         <Text selectable style={type.body}>Referensi presensi · {item.attendance}</Text>
         {item.recorded != null ? <Text style={type.body}>Hadir · {date.format(item.recorded)} WIB</Text> : null}
         {item.lateMs != null ? <Text style={type.body}>Melewati batas toleransi · {Math.ceil(item.lateMs / 60_000)} menit</Text> : null}
+        {mockOrder?.billId === item.id && item.status !== 'success' ?
+          <Text selectable style={type.body}>Order simulasi · {mockOrder.orderId}</Text> : null}
         {item.status !== 'success' ? <Action label="Bayar melalui Midtrans Sandbox" busy={busy}
           disabled={loaded?.cached} onPress={() => void pay(item.id)} /> : null}
       </> : <Action variant="secondary" label="Lihat rincian tagihan" onPress={() => { setSection('bills'); setDetail(item.billId); }} />}
