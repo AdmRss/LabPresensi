@@ -11,8 +11,18 @@ import {
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { connectFirestoreEmulator, getFirestore } from "firebase/firestore";
+import { connectFunctionsEmulator, getFunctions } from "firebase/functions";
 
-const firebaseConfig = {
+const localEmulators = process.env.EXPO_PUBLIC_USE_LOCAL_EMULATORS === '1';
+if (localEmulators && (!__DEV__ || process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID !== 'demo-labpresensi')) {
+  throw new Error('Emulator LabPresensi memerlukan development build dan project demo-labpresensi.');
+}
+const firebaseConfig = localEmulators ? {
+  apiKey: 'demo-local-test',
+  authDomain: 'demo-labpresensi.firebaseapp.com',
+  projectId: 'demo-labpresensi',
+  appId: 'demo-labpresensi-android',
+} : {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
   projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
@@ -23,6 +33,9 @@ const firebaseConfig = {
 
 // Initialize Firebase only once.
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+if (localEmulators && app.options.projectId !== 'demo-labpresensi') {
+  throw new Error('Muat ulang aplikasi untuk beralih ke project emulator demo-labpresensi.');
+}
 
 // Initialize Authentication with persistent AsyncStorage.
 let auth: Auth;
@@ -39,11 +52,11 @@ try {
 // Initialize Cloud Firestore.
 const db = getFirestore(app);
 
-// Hanya untuk pengujian web lokal dengan proyek demo sintetis.
-if (__DEV__ && firebaseConfig.projectId === 'demo-labpresensi' &&
-    process.env.EXPO_PUBLIC_USE_LOCAL_EMULATORS === '1' && !auth.emulatorConfig) {
+// ADB reverse maps device loopback to the same host ports used by the web client.
+if (localEmulators && !auth.emulatorConfig) {
   connectAuthEmulator(auth, 'http://127.0.0.1:19319', { disableWarnings: true });
   connectFirestoreEmulator(db, '127.0.0.1', 18319);
+  connectFunctionsEmulator(getFunctions(app, 'us-central1'), '127.0.0.1', 15319);
 }
 
-export { app, auth, db };
+export { app, auth, db, localEmulators };

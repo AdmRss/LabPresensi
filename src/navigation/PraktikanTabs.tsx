@@ -75,7 +75,7 @@ export function PraktikanTabs({ notificationSessionId, notificationPermissionId,
           </>
         ) : null}
         {activeTab === 'PETA' ? <MapsTab initialLocationId={locationId} /> : null}
-        {activeTab === 'PROFIL' ? <AccountProfile user={user} role="Praktikan" /> : null}
+        {activeTab === 'PROFIL' ? <AccountProfile user={user} /> : null}
       </View>
       <Segments items={TABS} selected={activeTab} onChange={tab => {
         if (tab !== activeTab) { setSessionId(undefined); setLocationId(undefined); }

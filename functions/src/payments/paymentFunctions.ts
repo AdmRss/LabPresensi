@@ -5,32 +5,57 @@ import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/fire
 import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import type { createNotificationFunctions } from '../notifications/notificationFunctions';
 import { createFineIfLate, type PaymentCollections, type PolicyReader } from './fines';
-import { InvalidNotification, sandboxGateway } from './midtrans';
+import { InvalidNotification, mockGateway, sandboxGateway } from './midtrans';
 import { createPaymentTransaction, processPaymentWebhook } from './transactions';
 
 const serverKey = defineSecret('MIDTRANS_SANDBOX_SERVER_KEY');
+const signatureSecret = defineSecret('MIDTRANS_SANDBOX_SIGNATURE_SECRET_KEY');
+
+function requireLocalPaymentProject() {
+  if (process.env.FUNCTIONS_EMULATOR !== 'true') return;
+  if (process.env.GCLOUD_PROJECT !== 'demo-labpresensi' ||
+      process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:18319' ||
+      process.env.FIREBASE_AUTH_EMULATOR_HOST !== '127.0.0.1:19319') {
+    throw new Error('Pembayaran lokal memerlukan Auth dan Firestore Emulator pada demo-labpresensi.');
+  }
+}
+
+function paymentGateway() {
+  if (process.env.FUNCTIONS_EMULATOR !== 'true') return sandboxGateway(serverKey.value());
+  requireLocalPaymentProject();
+  switch (process.env.P3_PAYMENT_MODE ?? 'mock') {
+    case 'mock': return mockGateway();
+    case 'sandbox': return sandboxGateway(serverKey.value());
+    default: throw new Error('P3_PAYMENT_MODE harus mock atau sandbox.');
+  }
+}
 
 /** The integrator supplies the approved collection paths and effective policy reader. */
 export function createPaymentFunctions(db: Firestore, paths: PaymentCollections, readPolicy: PolicyReader,
   notifications: Pick<ReturnType<typeof createNotificationFunctions>, 'sendPaymentNotification'>, region: string) {
   return {
     assessNewAttendance: onDocumentCreated({ document: 'presensi/{id}', region, retry: true }, async event => {
-      await createFineIfLate(db, paths, readPolicy, event.params.id);
+      requireLocalPaymentProject();
+      const result = await createFineIfLate(db, paths, readPolicy, event.params.id);
+      if (result === 'policy-unavailable') {
+        logger.warn('Penilaian denda dilewati karena kebijakan belum lengkap atau tidak valid.', { eventId: event.id });
+      }
     }),
     createPaymentTransaction: onCall({ region, secrets: [serverKey] }, async request => {
       try {
-        return await createPaymentTransaction(db, paths, sandboxGateway(serverKey.value()), request.auth?.uid, request.data);
+        const gateway = paymentGateway();
+        const result = await createPaymentTransaction(db, paths, gateway, request.auth?.uid, request.data);
+        return { ...result, mode: gateway.mode };
       } catch (error) {
         if (error instanceof HttpsError) throw error;
         logger.error('Gagal menyiapkan checkout Sandbox.', { reason: error instanceof Error ? error.name : 'unknown' });
         throw new HttpsError('unavailable', 'Checkout belum tersedia. Silakan coba lagi.');
       }
     }),
-    midtransWebhook: onRequest({ region, secrets: [serverKey] }, async (req, res) => {
+    midtransWebhook: onRequest({ region, secrets: [serverKey, signatureSecret] }, async (req, res) => {
       if (req.method !== 'POST') { res.set('Allow', 'POST').sendStatus(405); return; }
       try {
-        const key = serverKey.value();
-        await processPaymentWebhook(db, paths, key, sandboxGateway(key), req.body);
+        await processPaymentWebhook(db, paths, signatureSecret.value(), paymentGateway(), req.body);
         res.sendStatus(200);
       } catch (error) {
         const invalid = error instanceof InvalidNotification;
@@ -40,10 +65,12 @@ export function createPaymentFunctions(db: Firestore, paths: PaymentCollections,
       }
     }),
     notifyFineCreated: onDocumentCreated({ document: paths.bills + '/{id}', region, retry: true }, async event => {
+      requireLocalPaymentProject();
       const bill = event.data;
       if (bill) await notifications.sendPaymentNotification('FINE_CREATED', bill.ref.path, event.id, bill.id, bill.get('praktikanUid'));
     }),
     notifyPaymentUpdated: onDocumentUpdated({ document: paths.payments + '/{id}', region, retry: true }, async event => {
+      requireLocalPaymentProject();
       const change = event.data;
       if (!change) return;
       const status = change.after.get('status');

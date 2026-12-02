@@ -4,21 +4,39 @@ import { scheduledInstant } from '../notifications/scheduleChanged';
 
 export type PaymentCollections = { bills: string; payments: string };
 export type FinePolicy = { graceMinutes: number; amount: number };
-export type PolicyReader = (tx: Transaction, session: DocumentData, recordedAt: Timestamp) => Promise<FinePolicy>;
+export type PolicyReader = (tx: Transaction, session: DocumentData, recordedAt: Timestamp) => Promise<FinePolicy | null>;
 
 export function positiveRupiah(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
+function validGraceMinutes(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && Number.isSafeInteger(Math.round(value * 60_000_000));
+}
+
+export function createLabPolicyReader(db: Firestore, readAmount: () => string): PolicyReader {
+  return async (tx, session) => {
+    const configuredAmount = readAmount().trim();
+    const amount = Number(configuredAmount);
+    if (!/^\d+$/.test(configuredAmount) || !positiveRupiah(amount) || !isDocumentId(session.lokasiId)) return null;
+
+    const location = await tx.get(db.collection('lokasiPraktikum').doc(session.lokasiId));
+    const graceMinutes = location.get('gracePeriodMinutes');
+    if (!validGraceMinutes(graceMinutes)) return null;
+    return { graceMinutes, amount };
+  };
+}
+
 export function assessAttendance(start: Timestamp, recorded: Timestamp, policy: FinePolicy) {
-  if (!Number.isSafeInteger(policy.graceMinutes) || policy.graceMinutes < 0 || !positiveRupiah(policy.amount)) {
+  if (!validGraceMinutes(policy.graceMinutes) || !positiveRupiah(policy.amount)) {
     throw new Error('Kebijakan denda belum valid.');
   }
-  const seconds = recorded.seconds - start.seconds - policy.graceMinutes * 60;
-  const nanos = recorded.nanoseconds - start.nanoseconds;
-  const late = seconds > 0 || (seconds === 0 && nanos > 0);
-  const lateMs = late ? Math.ceil(seconds * 1000 + nanos / 1e6) : 0;
-  return { statusKeterlambatan: late ? 'TERLAMBAT' : 'TEPAT_WAKTU', durasiLewatToleransiMs: lateMs,
+  // Firestore stores timestamps with microsecond precision.
+  const graceMicros = Math.round(policy.graceMinutes * 60_000_000);
+  const seconds = recorded.seconds - start.seconds - Math.floor(graceMicros / 1_000_000);
+  const nanos = recorded.nanoseconds - start.nanoseconds - (graceMicros % 1_000_000) * 1_000;
+  const lateMs = Math.max(0, Math.ceil(seconds * 1000 + nanos / 1e6));
+  return { statusKeterlambatan: lateMs > 0 ? 'TERLAMBAT' : 'TEPAT_WAKTU', durasiLewatToleransiMs: lateMs,
     graceMinutes: policy.graceMinutes, waktuMulai: start };
 }
 
@@ -41,6 +59,7 @@ export function createFineIfLate(db: Firestore, paths: PaymentCollections, readP
     if (startMs === null || !(recorded instanceof Timestamp)) throw new Error('Waktu presensi/sesi belum valid.');
     const start = session.startAt instanceof Timestamp ? session.startAt : Timestamp.fromMillis(startMs);
     const policy = await readPolicy(tx, session, recorded);
+    if (!policy) return 'policy-unavailable';
     const assessment = assessAttendance(start, recorded, policy);
     const late = assessment.statusKeterlambatan === 'TERLAMBAT';
     tx.update(attendance, { ...assessment, tagihanId: late ? bill.id : null });

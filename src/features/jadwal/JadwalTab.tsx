@@ -22,7 +22,7 @@ import { createPresensi, subscribeToPresensi, subscribeToStudentSessions } from 
 const shortDate = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', timeZone: 'UTC' });
 const fullDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const checkInBySessionStatus = {
-  BELUM_DIBUKA: { title: 'Presensi belum dibuka', tone: 'warning', description: 'Presensi tersedia setelah asisten membuka sesi.' },
+  BELUM_DIBUKA: { title: 'Presensi belum dibuka', tone: 'warning', description: 'Presensi tersedia saat sesi dibuka.' },
   DIBUKA: { title: 'Presensi tersedia', tone: 'info' },
   DITUTUP: { title: 'Presensi ditutup', tone: 'neutral', description: 'Sesi ini sudah ditutup.' },
 } as const;
@@ -244,6 +244,8 @@ function SessionDetail({ user, selectedSession, onBack }: { user: AppUser; selec
     status = { title: 'Memeriksa presensi…', tone: 'info' };
   } else if (failure) {
     status = { title: 'Presensi belum dapat dikonfirmasi', tone: 'danger', description: failure };
+  } else if (selectedSession.status === 'DIBUKA' && !locationValid) {
+    status = { title: 'Lokasi perlu divalidasi', tone: 'warning', description: 'Pembaruan lokasi diperlukan sebelum mengirim presensi.' };
   }
 
   return (
@@ -265,7 +267,7 @@ function SessionDetail({ user, selectedSession, onBack }: { user: AppUser; selec
       </View>
       <View style={[surface.panel, styles.locationCard]}>
         <Text accessibilityRole="header" style={type.heading}>Validasi lokasi</Text>
-        <Action label={locationLoading ? 'Memperbarui lokasi…' : 'Perbarui lokasi'} variant="secondary"
+        <Action label={locationLoading ? 'Memeriksa lokasi…' : location ? 'Perbarui lokasi' : 'Periksa lokasi'} variant="secondary"
           busy={locationLoading} onPress={() => void refreshLocation()} />
         {locationError ? <Notice message={locationError} tone="danger" /> : null}
         {location ? (
@@ -289,12 +291,12 @@ function SessionDetail({ user, selectedSession, onBack }: { user: AppUser; selec
             ) : null}
           </View>
         ) : !locationError ? (
-          <Text style={type.muted}>Tekan “Perbarui lokasi” untuk memeriksa jarak sebelum presensi.</Text>
+          <Text style={type.muted}>Jarak perangkat ke laboratorium akan diperiksa.</Text>
         ) : null}
       </View>
       <ScreenState title={status.title} tone={status.tone} description={status.description} loading={reading || (pending && !attendanceLoading)}>
         {failure && (confirmed || reading || awaitingServer) ? <Notice message={failure} /> : null}
-        {!attendance ? <Action label="Presensi sekarang" style={styles.attendanceAction}
+        {!confirmed ? <Action label="Presensi sekarang" style={styles.attendanceAction}
           disabled={selectedSession.status !== 'DIBUKA' || pending || reading || !locationValid} busy={attendanceLoading} tactile onPress={() => void submitAttendance()} /> : null}
       </ScreenState>
     </ScrollView>

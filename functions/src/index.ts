@@ -1,12 +1,15 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
+import { defineString } from 'firebase-functions/params';
 import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import { onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 
 import { createFirestoreNotificationStore } from './notifications/firestoreNotificationStore';
 import { createNotificationFunctions } from './notifications/notificationFunctions';
+import { createLabPolicyReader } from './payments/fines';
+import { createPaymentFunctions } from './payments/paymentFunctions';
 
 initializeApp();
 const region = 'us-central1';
@@ -15,6 +18,12 @@ const handlers = createNotificationFunctions(
   createFirestoreNotificationStore(db, () => Timestamp.now()),
   getMessaging(),
 );
+
+const fineAmount = defineString('ATTENDANCE_FINE_AMOUNT_IDR', { default: '' });
+export const {
+  assessNewAttendance, createPaymentTransaction, midtransWebhook, notifyFineCreated, notifyPaymentUpdated,
+} = createPaymentFunctions(db, { bills: 'tagihanDenda', payments: 'transaksiPembayaran' },
+  createLabPolicyReader(db, () => fineAmount.value()), handlers, region);
 
 export const registerNotificationToken = onCall({ region }, handlers.registerNotificationToken);
 export const revokeNotificationToken = onCall({ region }, handlers.revokeNotificationToken);

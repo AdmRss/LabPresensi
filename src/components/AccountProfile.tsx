@@ -3,9 +3,10 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ScreenHeading } from '@/components/Interface';
 import { LogoutAction } from '@/components/LogoutAction';
 import { space, surface, type } from '@/constants/design';
+import { roleLabels } from '@/features/auth/roleLabels';
 import type { AppUser } from '@/types';
 
-export function AccountProfile({ user, role }: { user: AppUser; role: string }) {
+export function AccountProfile({ user }: { user: AppUser }) {
   return (
     <ScrollView contentContainerStyle={surface.page}>
       <ScreenHeading title="Profil" />
@@ -13,7 +14,7 @@ export function AccountProfile({ user, role }: { user: AppUser; role: string }) 
         <ProfileField label="Nama" value={user.nama} />
         {user.nim ? <ProfileField label="NIM" value={user.nim} /> : null}
         <ProfileField label="Email" value={user.email} />
-        <ProfileField label="Peran" value={role} />
+        <ProfileField label="Peran" value={roleLabels[user.role]} />
       </View>
       <LogoutAction variant="danger" />
     </ScrollView>

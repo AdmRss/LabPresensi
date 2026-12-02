@@ -27,7 +27,7 @@ const TABS = [
   },
   {
     key: "KELAS",
-    label: "Kelas",
+    label: "Pindah",
     symbol: { ios: "book", android: "menu_book", web: "book" },
   },
   {
@@ -57,7 +57,7 @@ export function AslabTabs() {
         ) : activeTab === "KELAS" ? (
           <AslabTransferTab />
         ) : (
-          <AccountProfile user={user} role="Asisten Lab" />
+          <AccountProfile user={user} />
         )}
       </View>
 
