@@ -10,7 +10,7 @@ import type { Timestamp } from 'firebase/firestore';
 // ENUMS / STATUS
 // ------------------------------------------------------------
 
-export type Role = "ASISTEN" | "PRAKTIKAN" | "ADMIN";
+export type Role = "ASISTEN LAB" | "ASISTEN" | "PRAKTIKAN" | "ADMIN";
 
 export type SessionStatus = "BELUM_DIBUKA" | "DIBUKA" | "DITUTUP";
 

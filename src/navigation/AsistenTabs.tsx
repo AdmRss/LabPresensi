@@ -6,10 +6,10 @@ import { Segments } from '@/components/Interface';
 import { space } from '@/constants/design';
 import { useAuth } from '@/features/auth/AuthContext';
 import { PemeriksaanIzinTab } from '@/features/izin/PemeriksaanIzinTab';
-import { AsistenHome } from '@/features/kelola/AsistenHome';
 import { KelolaTab } from '@/features/kelola/KelolaTab';
 import { RekapTab } from '@/features/rekap/RekapTab';
 import { MapsTab } from '@/features/maps/MapsTab';
+import { AsistenDashboard } from '@/features/dashboard/Dashboard';
 
 const TABS = [
   { key: 'BERANDA', label: 'Beranda', symbol: { ios: 'house', android: 'home', web: 'home' } },
@@ -43,12 +43,10 @@ export function AsistenTabs({ notificationSessionId }: { notificationSessionId?:
   return (
     <View style={styles.container}>
       <View style={styles.container}>
-        {activeTab === 'BERANDA' ? (
-          <AsistenHome asistenId={user.uid}
-            onKelola={id => openPraktikum('KELOLA', id)}
-            onRekap={() => openPraktikum('REKAP')}
-            onIzin={() => openPraktikum('IZIN')} />
-        ) : null}
+        {activeTab === 'BERANDA' ? <AsistenDashboard
+          onOpenKelola={id => openPraktikum('KELOLA', id)}
+          onOpenRekap={() => openPraktikum('REKAP')}
+          onOpenIzin={() => openPraktikum('IZIN')} /> : null}
         {activeTab === 'PRAKTIKUM' ? (
           <>
             <View style={styles.sectionNav}>

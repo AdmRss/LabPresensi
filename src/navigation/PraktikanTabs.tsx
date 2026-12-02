@@ -6,10 +6,11 @@ import { Segments } from '@/components/Interface';
 import { space } from '@/constants/design';
 import { useAuth } from '@/features/auth/AuthContext';
 import { IzinSayaTab } from '@/features/izin/IzinSayaTab';
-import { PraktikanHome } from '@/features/jadwal/PraktikanHome';
 import { JadwalTab } from '@/features/jadwal/JadwalTab';
 import { RiwayatTab } from '@/features/rekap/RiwayatTab';
 import { MapsTab } from '@/features/maps/MapsTab';
+import { PraktikanDashboard } from '@/features/dashboard/Dashboard';
+import { PaymentScreen } from '@/features/payments/PaymentScreen';
 
 const TABS = [
   { key: 'BERANDA', label: 'Beranda', symbol: { ios: 'house', android: 'home', web: 'home' } },
@@ -22,39 +23,55 @@ const PRAKTIKUM_SECTIONS = [
   { key: 'JADWAL', label: 'Jadwal' },
   { key: 'RIWAYAT', label: 'Riwayat' },
   { key: 'IZIN_SAYA', label: 'Izin Saya' },
+  { key: 'TAGIHAN', label: 'Tagihan' },
 ] as const;
 
-export function PraktikanTabs({ notificationSessionId, notificationPermissionId }: {
+const PAYMENT_COLLECTIONS = { bills: 'tagihanDenda', payments: 'transaksiPembayaran' } as const;
+
+export function PraktikanTabs({ notificationSessionId, notificationPermissionId, notificationBillId }: {
   notificationSessionId?: string;
   notificationPermissionId?: string;
+  notificationBillId?: string;
 } = {}) {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<(typeof TABS)[number]['key']>(notificationSessionId || notificationPermissionId ? 'PRAKTIKUM' : 'BERANDA');
-  const [section, setSection] = useState<(typeof PRAKTIKUM_SECTIONS)[number]['key']>(notificationPermissionId ? 'IZIN_SAYA' : 'JADWAL');
+  const [activeTab, setActiveTab] = useState<(typeof TABS)[number]['key']>(
+    notificationSessionId || notificationPermissionId || notificationBillId ? 'PRAKTIKUM' : 'BERANDA');
+  const [section, setSection] = useState<(typeof PRAKTIKUM_SECTIONS)[number]['key']>(
+    notificationBillId ? 'TAGIHAN' : notificationPermissionId ? 'IZIN_SAYA' : 'JADWAL');
 
   const [sessionId, setSessionId] = useState(notificationSessionId);
   const [locationId, setLocationId] = useState<string>();
 
   if (!user) return null;
 
+  function openPraktikum(target: (typeof PRAKTIKUM_SECTIONS)[number]['key']) {
+    if (target !== 'JADWAL') setSessionId(undefined);
+    setSection(target);
+    setActiveTab('PRAKTIKUM');
+  }
+
   return (
     <View style={styles.container}>
       <View style={styles.container}>
         {activeTab === 'BERANDA' ? (
-          <PraktikanHome onSchedule={id => {
-            setSessionId(id);
-            setSection('JADWAL');
-            setActiveTab('PRAKTIKUM');
-          }} onMap={id => { setLocationId(id); setActiveTab('PETA'); }} />
+          <PraktikanDashboard
+            onOpenPraktikum={openPraktikum}
+            onOpenSession={id => {
+              setSessionId(id);
+              setSection('JADWAL');
+              setActiveTab('PRAKTIKUM');
+            }}
+            onOpenMap={id => { setLocationId(id); setActiveTab('PETA'); }} />
         ) : null}
         {activeTab === 'PRAKTIKUM' ? (
           <>
             <View style={styles.sectionNav}>
-              <Segments items={PRAKTIKUM_SECTIONS} selected={section} onChange={setSection} label="Menu praktikum" />
+              <Segments items={PRAKTIKUM_SECTIONS} selected={section} onChange={openPraktikum} label="Menu praktikum" />
             </View>
             {section === 'JADWAL' ? <JadwalTab notificationSessionId={sessionId} /> : null}
             {section === 'RIWAYAT' ? <RiwayatTab /> : null}
             {section === 'IZIN_SAYA' ? <IzinSayaTab notificationPermissionId={notificationPermissionId} /> : null}
+            {section === 'TAGIHAN' ? <PaymentScreen {...PAYMENT_COLLECTIONS} initialBillId={notificationBillId} /> : null}
           </>
         ) : null}
         {activeTab === 'PETA' ? <MapsTab initialLocationId={locationId} /> : null}

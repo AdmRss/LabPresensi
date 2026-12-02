@@ -52,7 +52,8 @@ function parseAppUser(uid: string, raw: unknown): AppUser | null {
   const data = raw as Record<string, unknown>;
   const nama = typeof data.nama === 'string' ? data.nama.trim() : '';
   const email = typeof data.email === 'string' ? data.email.trim() : '';
-  const role = data.role === 'ASISTEN' || data.role === 'PRAKTIKAN' || data.role === 'ADMIN' ? data.role : null;
+  const role = data.role === 'ASISTEN LAB' || data.role === 'ASISTEN' || data.role === 'PRAKTIKAN' || data.role === 'ADMIN'
+    ? data.role : null;
   const nim = typeof data.nim === 'string' && data.nim.trim().length > 0 ? data.nim.trim() : null;
 
   if (!nama || !email || !role) {

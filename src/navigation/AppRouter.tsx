@@ -8,10 +8,11 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { AuthScreen } from '@/features/auth/AuthScreen';
 import { AppErrorBoundary } from '@/navigation/AppErrorBoundary';
 import { AdminClasses } from '@/features/kelola/AdminClasses';
+import { AslabTabs } from '@/navigation/AslabTabs';
 import { AsistenTabs } from '@/navigation/AsistenTabs';
 import { PraktikanTabs } from '@/navigation/PraktikanTabs';
 
-type NotificationTarget = { key: string; uid: string; sesiId?: string; izinId?: string };
+type NotificationTarget = { key: string; uid: string; sesiId?: string; izinId?: string; tagihanId?: string };
 
 export function AppRouter({ notificationTarget }: { notificationTarget?: NotificationTarget } = {}) {
   return (
@@ -39,9 +40,12 @@ function AppRouterContent({ notificationTarget }: { notificationTarget?: Notific
     <SafeAreaView key={user.uid} style={styles.safeArea}>
       <View style={[surface.column, styles.workspace]}>
         <AppHeader />
-        {user.role === 'ADMIN' ? <AdminClasses /> : user.role === 'ASISTEN'
-          ? <AsistenTabs key={target?.sesiId ? target.key : undefined} notificationSessionId={target?.sesiId} />
-          : <PraktikanTabs key={target?.key} notificationSessionId={target?.sesiId} notificationPermissionId={target?.izinId} />}
+        {user.role === 'ADMIN' ? <AdminClasses />
+          : user.role === 'ASISTEN LAB' ? <AslabTabs />
+            : user.role === 'ASISTEN'
+              ? <AsistenTabs key={target?.sesiId ? target.key : undefined} notificationSessionId={target?.sesiId} />
+              : <PraktikanTabs key={target?.key} notificationSessionId={target?.sesiId}
+                notificationPermissionId={target?.izinId} notificationBillId={target?.tagihanId} />}
       </View>
     </SafeAreaView>
   );
