@@ -66,7 +66,7 @@ export function createFineIfLate(db: Firestore, paths: PaymentCollections, readP
     if (late) {
       const now = FieldValue.serverTimestamp();
       tx.create(bill, { praktikanUid: row.praktikanUid, sesiId: row.sesiId, presensiId: attendanceId,
-        sesiLabel: session.praktikum || row.sesiId, kelasId: row.kelasId, lokasiId: session.lokasiId ?? null,
+        sesiLabel: session.praktikum || row.sesiId, praktikum: session.praktikum ?? null, kelasId: row.kelasId, lokasiId: session.lokasiId ?? null,
         nominal: policy.amount, tanggalTagihan: now, createdAt: now, updatedAt: now, statusPembayaran: 'pending',
         recordedAt: recorded, ...assessment });
     }

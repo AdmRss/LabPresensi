@@ -8,9 +8,10 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { subscribeAsistenAttendance } from './dashboardService';
 import { subscribeToMyIzin, subscribeToAsistenIzin } from '@/features/izin/services/izinService';
 import { subscribeToStudentSessions } from '@/features/jadwal/services/jadwalService';
+import { UnenrolledState } from '@/features/jadwal/UnenrolledState';
 import { subscribeHistory, type HistoryRow } from '@/features/rekap/rekapService';
 import { subscribeKelas } from '@/features/kelola/kelolaService';
-import { effectiveSessionStatus } from '@/features/kelola/sessionClock';
+import { lapsed } from '@/features/kelola/sessionClock';
 import { subscribeSesiList } from '@/features/kelola/sesiService';
 import { useScheduleClock } from '@/features/kelola/useScheduleClock';
 import type { Izin, Kelas, Presensi, Sesi } from '@/types';
@@ -36,7 +37,7 @@ export function PraktikanDashboard({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user || user.role !== 'PRAKTIKAN') return;
+    if (!user || user.role !== 'praktikan') return;
     return subscribeToStudentSessions(
       user.uid,
       setSessions,
@@ -47,7 +48,7 @@ export function PraktikanDashboard({
   }, [user]);
 
   useEffect(() => {
-    if (!user || user.role !== 'PRAKTIKAN') return;
+    if (!user || user.role !== 'praktikan') return;
     return subscribeHistory(
       user.uid,
       rows => { setHistory(rows); setHistoryLoading(false); },
@@ -56,7 +57,7 @@ export function PraktikanDashboard({
   }, [user]);
 
   useEffect(() => {
-    if (!user || user.role !== 'PRAKTIKAN') return;
+    if (!user || user.role !== 'praktikan') return;
     return subscribeToMyIzin(
       user.uid,
       rows => { setRequests(rows); setPermissionLoading(false); },
@@ -65,15 +66,16 @@ export function PraktikanDashboard({
   }, [user]);
 
   const now = useScheduleClock();
-  const liveSessions = sessions.filter(row => effectiveSessionStatus(row, now) === 'DIBUKA');
+  const liveSessions = sessions.filter(row => row.status === 'DIBUKA');
   const upcomingSessions = [...sessions]
-    .filter(row => effectiveSessionStatus(row, now) === 'BELUM_DIBUKA')
+    .filter(row => row.status === 'BELUM_DIBUKA' && !lapsed(row, now))
     .sort((a, b) => `${a.tanggal}T${a.jamMulai}`.localeCompare(`${b.tanggal}T${b.jamMulai}`));
   const activeSession = liveSessions[0];
   const nextSession = upcomingSessions[0];
   const activeLocationId = activeSession?.lokasiId;
   const nextLocationId = nextSession?.lokasiId;
-  const waitingPermissions = (requests ?? []).filter(row => row.status === 'MENUNGGU').length;
+  const waitingPermissions = (requests ?? []).filter(row => row.status === 'MENUNGGU'
+    && !sessions.some(session => session.id === row.sesiId && session.status === 'DIBATALKAN')).length;
   const recentHistory = (history ?? []).slice(0, 3);
   const labCount = new Set(sessions.map(row => row.lab).filter(Boolean)).size;
 
@@ -83,12 +85,14 @@ export function PraktikanDashboard({
       {error ? <ScreenState title="Ringkasan praktikum tidak tersedia" description={error} tone="danger" />
         : loading || historyLoading || permissionLoading ? (
         <ScreenState title="Memuat ringkasan praktikum…" loading />
+      ) : !classes.length && !history?.length && !requests?.length ? (
+        <UnenrolledState />
       ) : (
         <>
           <View style={styles.summaryGrid}>
             <SummaryCard label="Laboratorium" value={labCount} />
             <SummaryCard label="Kelas" value={classes.length} />
-            <SummaryCard label="Jadwal aktif" value={sessions.filter(row => effectiveSessionStatus(row, now) !== 'DITUTUP').length} />
+            <SummaryCard label="Jadwal aktif" value={sessions.filter(row => (row.status === 'BELUM_DIBUKA' || row.status === 'DIBUKA') && !lapsed(row, now)).length} />
             <SummaryCard label="Sesi dibuka" value={liveSessions.length} />
           </View>
 
@@ -99,7 +103,7 @@ export function PraktikanDashboard({
                 onOpen={() => onOpenSession(activeSession.id)}
                 onMap={activeLocationId ? () => onOpenMap(activeLocationId) : undefined} />
             ) : (
-              <ScreenState title="Tidak ada sesi yang sedang berlangsung" description="Presensi tersedia saat sesi dibuka. Sesi terjadwal dibuka otomatis pada jam mulai." />
+              <ScreenState title="Tidak ada sesi yang sedang berlangsung" description="Presensi tersedia setelah Asprak membuka sesi." />
             )}
           </View>
 
@@ -108,20 +112,20 @@ export function PraktikanDashboard({
             {nextSession ? <SessionSummary session={nextSession}
               onOpen={() => onOpenSession(nextSession.id)}
               onMap={nextLocationId ? () => onOpenMap(nextLocationId) : undefined} /> : (
-              <ScreenState title="Belum ada jadwal berikutnya" description="Jadwal akan tampil setelah asisten menambahkan sesi." />
+              <ScreenState title="Belum ada jadwal berikutnya" description="Jadwal akan tampil setelah Asprak menambahkan sesi." />
             )}
           </View>
 
           <View style={styles.section}>
             <View style={styles.sectionHeading}>
               <Text accessibilityRole="header" style={type.heading}>Aktivitas presensi</Text>
-              <Stamp label={`${history?.length ?? 0} tercatat`} tone="success" />
+              <Stamp label={`${history?.length ?? 0} sesi`} tone="info" />
             </View>
             {recentHistory.length ? recentHistory.map(row => (
               <View key={row.id} style={[surface.panel, styles.activityRow]}>
                 <View style={styles.activityText}>
                   <Text style={type.title}>{row.label}</Text>
-                  <Text style={type.muted}>{row.date}</Text>
+                  <Text style={type.muted}>{row.date} · {row.status}</Text>
                 </View>
                 <Text style={type.mono}>{row.time ? new Date(row.time).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '—'}</Text>
               </View>
@@ -166,34 +170,35 @@ export function AsistenDashboard({ onOpenKelola, onOpenRekap, onOpenIzin }: {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user || user.role !== 'ASISTEN') return;
+    if (!user || user.role !== 'asprak') return;
     return subscribeKelas(user.uid, setClasses, message => setError(message));
   }, [user]);
 
   useEffect(() => {
-    if (!user || user.role !== 'ASISTEN') return;
+    if (!user || user.role !== 'asprak') return;
     return subscribeSesiList(user.uid, setSessions, setError);
   }, [user]);
 
   useEffect(() => {
-    if (!user || user.role !== 'ASISTEN') return;
+    if (!user || user.role !== 'asprak') return;
     return subscribeToAsistenIzin(user.uid, setRequests, snapshotError => setError(mapFirebaseError(snapshotError)));
   }, [user]);
 
   useEffect(() => {
-    if (!user || user.role !== 'ASISTEN') return;
+    if (!user || user.role !== 'asprak') return;
     return subscribeAsistenAttendance(user.uid, setAttendance, snapshotError => setError(mapFirebaseError(snapshotError)));
   }, [user]);
 
   const now = useScheduleClock();
   const visibleSessions = (sessions ?? []).filter(row => !row.archived);
-  const activeSessions = visibleSessions.filter(row => effectiveSessionStatus(row, now) === 'DIBUKA');
+  const activeSessions = visibleSessions.filter(row => row.status === 'DIBUKA');
   const upcomingSessions = visibleSessions
-    .filter(row => effectiveSessionStatus(row, now) === 'BELUM_DIBUKA')
+    .filter(row => row.status === 'BELUM_DIBUKA' && !lapsed(row, now))
     .sort((a, b) => `${a.tanggal}T${a.jamMulai}`.localeCompare(`${b.tanggal}T${b.jamMulai}`));
   const assignedStudents = useMemo(() => new Set((classes ?? []).flatMap(row => row.pesertaUids)).size, [classes]);
   const laboratories = new Set(visibleSessions.map(row => row.lab).filter(Boolean)).size;
-  const waitingPermissions = (requests ?? []).filter(row => row.status === 'MENUNGGU').length;
+  const waitingPermissions = (requests ?? []).filter(row => row.status === 'MENUNGGU'
+    && !visibleSessions.some(session => session.id === row.sesiId && session.status === 'DIBATALKAN')).length;
   const loading = classes === undefined || sessions === undefined || attendance === undefined || requests === undefined;
 
   return (
@@ -209,6 +214,8 @@ export function AsistenDashboard({ onOpenKelola, onOpenRekap, onOpenIzin }: {
             <SummaryCard label="Sesi aktif" value={activeSessions.length} />
           </View>
 
+          {classes?.length ? null : <ScreenState title="Belum ada kelas yang ditugaskan"
+            description="Asisten Lab menugaskan kelas dan laboratorium Anda." />}
           <View style={styles.section}>
             <Text accessibilityRole="header" style={type.heading}>Sesi sedang berlangsung</Text>
             {activeSessions.length ? activeSessions.map(row => <SessionSummary key={row.id} session={row} current
@@ -257,7 +264,7 @@ export function AsistenDashboard({ onOpenKelola, onOpenRekap, onOpenIzin }: {
             )) : <ScreenState title="Belum ada pengajuan izin" />}
           </View>
 
-          <Action label="Kelola kelas dan sesi" onPress={() => onOpenKelola()} />
+          <Action label="Kelola sesi praktikum" onPress={() => onOpenKelola()} />
           <View style={styles.quickActions}>
             <Action label="Lihat rekap presensi" variant="secondary" onPress={onOpenRekap} />
             <Action label="Periksa pengajuan izin" variant="secondary" onPress={onOpenIzin} />
@@ -291,7 +298,7 @@ function SessionSummary({ session, current = false, onOpen, onMap }: {
           <Text style={type.muted}>{session.kelasNama} · {session.lab}</Text>
           <Text style={type.mono}>{session.tanggal} · {session.jamMulai}–{session.jamSelesai}</Text>
         </View>
-        <StatusBadge status={current ? 'DIBUKA' : effectiveSessionStatus(session)} />
+        <StatusBadge status={current ? 'DIBUKA' : session.status} />
       </View>
       {onOpen || onMap ? (
         <View style={styles.sessionActions}>

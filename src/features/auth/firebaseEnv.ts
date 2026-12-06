@@ -13,6 +13,9 @@ const firebaseEnvValues: Record<string, string> = {
   EXPO_PUBLIC_FIREBASE_APP_ID: process.env.EXPO_PUBLIC_FIREBASE_APP_ID ?? '',
 };
 
-export const missingFirebaseEnvKeys: string[] = Object.entries(firebaseEnvValues)
+// Mode emulator memakai konfigurasi demo bawaan di `@/lib/firebase`, tanpa nilai dari .env.
+const localEmulators = process.env.EXPO_PUBLIC_USE_LOCAL_EMULATORS === '1';
+
+export const missingFirebaseEnvKeys: string[] = localEmulators ? [] : Object.entries(firebaseEnvValues)
   .filter(([, value]) => value.trim().length === 0)
   .map(([key]) => key);

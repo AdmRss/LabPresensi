@@ -10,12 +10,15 @@ import {
 } from "firebase/auth";
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { connectFirestoreEmulator, getFirestore } from "firebase/firestore";
+import { connectFirestoreEmulator, getFirestore, initializeFirestore, type Firestore } from "firebase/firestore";
 import { connectFunctionsEmulator, getFunctions } from "firebase/functions";
 
+import { emulatorHost, lanBuildHost } from "./emulatorHost";
+
 const localEmulators = process.env.EXPO_PUBLIC_USE_LOCAL_EMULATORS === '1';
-if (localEmulators && (!__DEV__ || process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID !== 'demo-labpresensi')) {
-  throw new Error('Emulator LabPresensi memerlukan development build dan project demo-labpresensi.');
+// Build rilis hanya boleh memakai emulator bila sengaja dibuat sebagai APK demo jaringan lokal.
+if (localEmulators && ((!__DEV__ && !lanBuildHost) || process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID !== 'demo-labpresensi')) {
+  throw new Error('Emulator LabPresensi memerlukan development build atau APK demo LAN dengan project demo-labpresensi.');
 }
 const firebaseConfig = localEmulators ? {
   apiKey: 'demo-local-test',
@@ -50,13 +53,23 @@ try {
 }
 
 // Initialize Cloud Firestore.
-const db = getFirestore(app);
+// Long polling menghindari respons streaming terpotong pada jaringan React Native
+// ("JSON Parse error: Unexpected end of input" dari webchannel).
+let db: Firestore;
+try {
+  db = initializeFirestore(app, { experimentalForceLongPolling: true });
+} catch {
+  // Firestore was already initialized.
+  db = getFirestore(app);
+}
 
 // ADB reverse maps device loopback to the same host ports used by the web client.
+// APK demo LAN memakai alamat komputer yang menjalankan emulator.
 if (localEmulators && !auth.emulatorConfig) {
-  connectAuthEmulator(auth, 'http://127.0.0.1:19319', { disableWarnings: true });
-  connectFirestoreEmulator(db, '127.0.0.1', 18319);
-  connectFunctionsEmulator(getFunctions(app, 'us-central1'), '127.0.0.1', 15319);
+  const host = emulatorHost();
+  connectAuthEmulator(auth, `http://${host}:19319`, { disableWarnings: true });
+  connectFirestoreEmulator(db, host, 18319);
+  connectFunctionsEmulator(getFunctions(app, 'us-central1'), host, 15319);
 }
 
 export { app, auth, db, localEmulators };

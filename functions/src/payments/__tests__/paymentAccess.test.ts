@@ -36,7 +36,7 @@ test('P3-T08/T14 kepemilikan, larangan menulis dan riwayat setelah membuka ulang
   const payment = { praktikanUid: owner, nominal: 12345, status: 'success' };
   const billPath = 'tagihanDenda/' + owner;
   const paymentPath = 'transaksiPembayaran/' + owner;
-  await Promise.all([store.doc('users/' + owner).set({ role: 'PRAKTIKAN' }), store.doc('users/' + outsider).set({ role: 'PRAKTIKAN' }),
+  await Promise.all([store.doc('users/' + owner).set({ role: 'praktikan' }), store.doc('users/' + outsider).set({ role: 'praktikan' }),
     store.doc(billPath).set({ praktikanUid: owner, statusPembayaran: 'pending' }), store.doc(paymentPath).set(payment)]);
   for (const path of [billPath, paymentPath]) {
     assert.ok((await getDocFromServer(doc(first.db, path))).exists());

@@ -17,7 +17,7 @@ export function AppHeader() {
 
   if (!user) return null;
 
-  const hasNotifications = user.role === 'PRAKTIKAN' || user.role === 'ASISTEN';
+  const hasNotifications = user.role === 'praktikan' || user.role === 'asprak';
 
   const closeNotifications = () => setNotificationsVisible(false);
 

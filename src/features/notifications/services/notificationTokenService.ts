@@ -16,6 +16,32 @@ type TokenServiceOptions = {
   revokeToken(input: BindingRequest): Promise<unknown>;
 };
 
+/**
+ * Melepas binding sebelum logout. Bila server tidak mengonfirmasi dalam batas waktu, token perangkat
+ * dibuang agar notifikasi akun lama tidak terus masuk.
+ */
+export async function releaseBeforeLogout(
+  revoke: () => Promise<Result>, discardDeviceToken: () => Promise<void>, budgetMs: number,
+) {
+  async function withinBudget<T>(work: Promise<T>): Promise<T | undefined> {
+    let cancel = () => {};
+    const deadline = new Promise<undefined>((resolve) => {
+      const timer = setTimeout(() => resolve(undefined), budgetMs);
+      cancel = () => clearTimeout(timer);
+    });
+    try {
+      return await Promise.race([work, deadline]);
+    } catch {
+      return undefined;
+    } finally {
+      cancel();
+    }
+  }
+
+  if ((await withinBudget(revoke()))?.ok) return;
+  await withinBudget(discardDeviceToken());
+}
+
 export function createInstallationKeyProvider(
   storage: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> },
   randomUUID: () => string,

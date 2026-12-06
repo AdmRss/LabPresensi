@@ -13,7 +13,7 @@ import { doc, getDoc } from 'firebase/firestore';
 
 import { waitForRegistration } from './authService';
 import { auth, db } from '@/lib/firebase';
-import type { AppUser } from '@/types';
+import { ACADEMIC_CLASSES, type AppUser } from '@/types';
 import { mapFirebaseError } from '@/utils/firebaseError';
 
 export type AuthContextValue = {
@@ -25,16 +25,19 @@ export type AuthContextValue = {
   clearNotice: () => void;
   /** Muat ulang profil, dipakai layar login saat pemuatan profil gagal. */
   refreshProfile: () => Promise<void>;
+  /** Email akun Auth yang profilnya belum tersimpan, sehingga perlu dilengkapi. */
+  incompleteEmail: string | null;
 };
 
 type ProfileLoadResult =
   | { state: 'found'; profile: AppUser }
   | { state: 'missing' }
+  | { state: 'invalid' }
   | { state: 'error'; error: unknown };
 
 const PROFILE_RETRY_DELAYS_MS = [0, 300, 700];
-const PROFILE_MISSING_MESSAGE =
-  'Profil pengguna tidak ditemukan atau tidak valid. Anda telah dikeluarkan. Silakan daftar ulang atau hubungi asisten.';
+const PROFILE_INVALID_MESSAGE =
+  'Profil atau peran akun ini tidak valid sehingga Anda dikeluarkan. Hubungi pengelola praktikum untuk memperbarui akun.';
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
@@ -52,15 +55,14 @@ function parseAppUser(uid: string, raw: unknown): AppUser | null {
   const data = raw as Record<string, unknown>;
   const nama = typeof data.nama === 'string' ? data.nama.trim() : '';
   const email = typeof data.email === 'string' ? data.email.trim() : '';
-  const role = data.role === 'ASISTEN LAB' || data.role === 'ASISTEN' || data.role === 'PRAKTIKAN' || data.role === 'ADMIN'
-    ? data.role : null;
+  const role = data.role === 'aslab' || data.role === 'asprak' || data.role === 'praktikan' ? data.role : null;
   const nim = typeof data.nim === 'string' && data.nim.trim().length > 0 ? data.nim.trim() : null;
 
   if (!nama || !email || !role) {
     return null;
   }
 
-  if (role === 'PRAKTIKAN' && !nim) {
+  if (role === 'praktikan' && !nim) {
     return null;
   }
 
@@ -71,6 +73,7 @@ function parseAppUser(uid: string, raw: unknown): AppUser | null {
     role,
     nim,
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
+    kelasAkademik: ACADEMIC_CLASSES.find(item => item === data.kelasAkademik) ?? null,
   };
 }
 
@@ -90,7 +93,7 @@ async function readProfileWithRetry(uid: string): Promise<ProfileLoadResult> {
 
       if (snapshot.exists()) {
         const profile = parseAppUser(uid, snapshot.data());
-        return profile ? { state: 'found', profile } : { state: 'missing' };
+        return profile ? { state: 'found', profile } : { state: 'invalid' };
       }
       if (snapshot.metadata.fromCache) return { state: 'error', error: { code: 'unavailable' } };
     } catch (error) {
@@ -113,18 +116,22 @@ export function AuthProvider({ children, wrapSignOut }: {
   const [user, setUser] = useState<AppUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  const [incompleteEmail, setIncompleteEmail] = useState<string | null>(null);
   const isMountedRef = useRef(true);
 
   const loadProfile = useCallback(
     async (firebaseUser: FirebaseUser, isCurrent: () => boolean) => {
-      setLoading(true);
-
+      // Layar daftar harus tetap terpasang selama pendaftaran berjalan. Bila diganti pemuat,
+      // pesan penolakan (misalnya NIM sudah dipakai) hilang saat akun yang gagal dibatalkan.
       await waitForRegistration();
       if (!isCurrent()) return;
+      setLoading(true);
       const result = await readProfileWithRetry(firebaseUser.uid);
       if (!isCurrent()) {
         return;
       }
+
+      setIncompleteEmail(result.state === 'missing' ? firebaseUser.email ?? '' : null);
 
       if (result.state === 'found') {
         setUser(result.profile);
@@ -135,7 +142,14 @@ export function AuthProvider({ children, wrapSignOut }: {
 
       if (result.state === 'missing') {
         setUser(null);
-        setNotice(PROFILE_MISSING_MESSAGE);
+        setNotice(null);
+        setLoading(false);
+        return;
+      }
+
+      if (result.state === 'invalid') {
+        setUser(null);
+        setNotice(PROFILE_INVALID_MESSAGE);
         setLoading(false);
 
         try {
@@ -167,6 +181,7 @@ export function AuthProvider({ children, wrapSignOut }: {
 
         if (!firebaseUser) {
           setUser(null);
+          setIncompleteEmail(null);
           setLoading(false);
           return;
         }
@@ -207,6 +222,7 @@ export function AuthProvider({ children, wrapSignOut }: {
     try {
       await leave();
       setUser(null);
+      setIncompleteEmail(null);
       setNotice(null);
     } catch (error) {
       throw new Error(mapFirebaseError(error));
@@ -225,8 +241,9 @@ export function AuthProvider({ children, wrapSignOut }: {
       notice,
       clearNotice,
       refreshProfile,
+      incompleteEmail,
     }),
-    [user, loading, logout, notice, clearNotice, refreshProfile],
+    [user, loading, logout, notice, clearNotice, refreshProfile, incompleteEmail],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

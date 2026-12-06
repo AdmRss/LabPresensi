@@ -7,7 +7,7 @@ import { color, space, surface } from '@/constants/design';
 import { useAuth } from '@/features/auth/AuthContext';
 import { AuthScreen } from '@/features/auth/AuthScreen';
 import { AppErrorBoundary } from '@/navigation/AppErrorBoundary';
-import { AdminClasses } from '@/features/kelola/AdminClasses';
+import { CompleteProfileScreen } from '@/features/auth/CompleteProfileScreen';
 import { AslabTabs } from '@/navigation/AslabTabs';
 import { AsistenTabs } from '@/navigation/AsistenTabs';
 import { PraktikanTabs } from '@/navigation/PraktikanTabs';
@@ -23,7 +23,7 @@ export function AppRouter({ notificationTarget }: { notificationTarget?: Notific
 }
 
 function AppRouterContent({ notificationTarget }: { notificationTarget?: NotificationTarget }) {
-  const { user, loading } = useAuth();
+  const { user, loading, incompleteEmail } = useAuth();
 
   if (loading) {
     return (
@@ -33,19 +33,18 @@ function AppRouterContent({ notificationTarget }: { notificationTarget?: Notific
     );
   }
 
-  if (!user) return <AuthScreen />;
+  if (!user) return incompleteEmail === null ? <AuthScreen /> : <CompleteProfileScreen email={incompleteEmail} />;
   const target = notificationTarget?.uid === user.uid ? notificationTarget : undefined;
 
   return (
     <SafeAreaView key={user.uid} style={styles.safeArea}>
       <View style={[surface.column, styles.workspace]}>
         <AppHeader />
-        {user.role === 'ADMIN' ? <AdminClasses />
-          : user.role === 'ASISTEN LAB' ? <AslabTabs />
-            : user.role === 'ASISTEN'
-              ? <AsistenTabs key={target?.sesiId ? target.key : undefined} notificationSessionId={target?.sesiId} />
-              : <PraktikanTabs key={target?.key} notificationSessionId={target?.sesiId}
-                notificationPermissionId={target?.izinId} notificationBillId={target?.tagihanId} />}
+        {user.role === 'aslab' ? <AslabTabs />
+          : user.role === 'asprak'
+            ? <AsistenTabs key={target?.sesiId ? target.key : undefined} notificationSessionId={target?.sesiId} />
+            : <PraktikanTabs key={target?.key} notificationSessionId={target?.sesiId}
+              notificationPermissionId={target?.izinId} notificationBillId={target?.tagihanId} />}
       </View>
     </SafeAreaView>
   );

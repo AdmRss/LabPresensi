@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
-import { Dropdown } from '@/components/Dropdown';
-import { Action, Notice, ScreenHeading, ScreenState, Segments, Stamp } from '@/components/Interface';
+import { Action, Field, Notice, ScreenHeading, ScreenState, Segments, Stamp } from '@/components/Interface';
 import { Sheet } from '@/components/Sheet';
 import { color, space, surface, type } from '@/constants/design';
 import type { AppUser, Kelas } from '@/types';
-import { addPeserta, createKelas, getPraktikanList, removePeserta, subscribeCatalog, subscribeKelas,
-  type KatalogKelas } from './kelolaService';
+import { getPraktikanList, subscribeKelas, subscribeLocations, type LokasiPraktikum } from './kelolaService';
 import { SesiTab } from './SesiTab';
 
 const TABS = [{ key: 'KELAS', label: 'Kelas & peserta' }, { key: 'SESI', label: 'Sesi praktikum' }] as const;
@@ -14,116 +12,80 @@ const TABS = [{ key: 'KELAS', label: 'Kelas & peserta' }, { key: 'SESI', label: 
 export function KelolaTab({ asistenId, notificationSessionId }: { asistenId?: string; notificationSessionId?: string }) {
   const [tab, setTab] = useState<'KELAS' | 'SESI'>(notificationSessionId ? 'SESI' : 'KELAS');
   const [classes, setClasses] = useState<Kelas[]>();
-  const [catalog, setCatalog] = useState<KatalogKelas[]>([]);
+  const [locations, setLocations] = useState<LokasiPraktikum[]>([]);
   const [error, setError] = useState('');
-  const [catalogError, setCatalogError] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [className, setClassName] = useState('');
-  const [catalogId, setCatalogId] = useState('');
   const [rosterClass, setRosterClass] = useState<Kelas>();
   const [participants, setParticipants] = useState<AppUser[]>();
-  const [participant, setParticipant] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState('');
+  const [search, setSearch] = useState('');
+  const [rosterError, setRosterError] = useState('');
   const liveClass = classes?.find(row => row.id === rosterClass?.id);
-  const enrolled = liveClass?.pesertaUids.includes(participant);
   useEffect(() => asistenId ? subscribeKelas(asistenId, setClasses, setError) : undefined, [asistenId]);
-  useEffect(() => subscribeCatalog('katalogKelas', setCatalog, setCatalogError), []);
+  useEffect(() => subscribeLocations(setLocations, setError), []);
 
+  const rosterKey = liveClass?.pesertaUids.join();
   useEffect(() => {
-    if (!rosterClass) return;
+    if (!liveClass) return;
     let current = true;
-    void getPraktikanList(rosterClass).then(result => {
+    void getPraktikanList(liveClass).then(result => {
       if (!current) return;
       setParticipants(result.ok ? result.data : []);
-      if (!result.ok) setFormError(result.message);
+      setRosterError(result.ok ? '' : result.message);
     });
     return () => { current = false; };
-  }, [rosterClass]);
+    // Daftar dimuat ulang hanya bila anggota kelas yang dibuka berubah.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveClass?.id, rosterKey]);
 
   const openRoster = (row: Kelas) => {
-    setParticipant('');
     setParticipants(undefined);
-    setFormError('');
+    setRosterError('');
+    setSearch('');
     setRosterClass(row);
   };
-
-  const save = async () => {
-    if (!asistenId || saving || !catalogId) return;
-    setSaving(true);
-    setFormError('');
-    const result = await createKelas({ asistenId, katalogId: catalogId });
-    setSaving(false);
-    if (result.ok) setCreating(false);
-    else setFormError(result.message);
-  };
-
-  const changeParticipant = async () => {
-    if (!liveClass || !participant || saving) return;
-    setSaving(true);
-    setFormError('');
-    const result = await (enrolled ? removePeserta : addPeserta)(liveClass.id, participant);
-    setSaving(false);
-    if (!result.ok) setFormError(result.message);
-  };
-
-  function close() {
-    if (saving) return;
-    setCreating(false);
-    setRosterClass(undefined);
-    setFormError('');
-  }
+  const close = () => setRosterClass(undefined);
+  const labName = (id?: string) => locations.find(row => row.id === id)?.nama ?? 'Lab belum ditetapkan';
+  const term = search.trim().toLowerCase();
+  const shown = (participants ?? []).filter(row => !term
+    || row.nama.toLowerCase().includes(term) || (row.nim ?? '').includes(term));
 
   return <View style={styles.container}>
     <View style={styles.tabs}><Segments items={TABS} selected={tab} onChange={setTab} label="Bagian kelola" /></View>
     {tab === 'SESI' ? <SesiTab asistenId={asistenId} kelasList={classes ?? []} notificationSessionId={notificationSessionId} /> : (
       <FlatList data={classes ?? []} keyExtractor={row => row.id} contentContainerStyle={surface.page}
-        ListHeaderComponent={<ScreenHeading title="Kelas praktikum">
-          <Action label="+ Tambah kelas" style={styles.start} tactile onPress={() => {
-            setClassName(''); setCatalogId(''); setFormError(''); setCreating(true);
-          }} />
+        ListHeaderComponent={<ScreenHeading title="Kelas yang ditugaskan">
+          <Text style={type.muted}>Kelas, peserta, dan penugasan diatur oleh Asisten Lab.</Text>
           {error ? <Notice message={error} /> : null}
         </ScreenHeading>}
-        ListEmptyComponent={error ? undefined : <ScreenState title={classes ? 'Belum ada kelas' : 'Memuat kelas…'} loading={!classes} />}
+        ListEmptyComponent={error ? undefined : classes
+          ? <ScreenState title="Belum ada kelas yang ditugaskan" description="Minta Asisten Lab menugaskan kelas dan laboratorium Anda." />
+          : <ScreenState title="Memuat kelas…" loading />}
         renderItem={({ item }) => <View style={[surface.panel, styles.card]}>
           <View style={styles.classIdentity}>
             <Text style={type.title}>{item.praktikum}</Text>
             <Text style={type.body}>{item.nama}</Text>
+            <Text style={type.muted}>{labName(item.lokasiId)}</Text>
           </View>
           <View style={styles.classActions}>
             <Stamp label={String(item.pesertaUids.length) + ' peserta'} />
-            <Action label="Atur peserta" accessibilityLabel={`Atur peserta ${item.nama} · ${item.praktikum}`} variant="quiet" onPress={() => openRoster(item)} />
+            <Action label="Lihat peserta" accessibilityLabel={`Lihat peserta ${item.nama} · ${item.praktikum}`} variant="quiet" onPress={() => openRoster(item)} />
           </View>
         </View>} />
     )}
-    {creating || rosterClass ? <Sheet visible title={rosterClass ? 'Peserta ' + rosterClass.nama : 'Tambah kelas'}
-      onClose={close} footer={<>
-        <Action label={rosterClass ? 'Selesai' : 'Batal'} disabled={saving} variant="secondary" onPress={close} />
-        {rosterClass ? <Action label={enrolled ? 'Cabut peserta' : 'Tambah peserta'} variant={enrolled ? 'danger' : 'primary'} busy={saving}
-          disabled={!participant || !liveClass} onPress={() => void changeParticipant()} />
-          : <Action label="Simpan kelas" busy={saving} disabled={!catalogId} onPress={() => void save()} />}
-      </>}>
-      {formError ? <Notice message={formError} /> : null}
-      {rosterClass ? <>
-        <View style={[surface.panel, styles.classIdentity]}>
-          <Text style={type.title}>{rosterClass.praktikum}</Text>
-          {liveClass ? <Text style={type.muted}>{liveClass.pesertaUids.length} peserta terdaftar</Text> : null}
-        </View>
-        {!liveClass ? <Notice message="Kelas sudah tidak tersedia." /> : null}
-        {!rosterClass.katalogId ? <Notice tone="warning" message="Minta admin menghubungkan kelas ini dengan katalog untuk menambah peserta." /> : null}
-        {participants ? <Dropdown label="Mahasiswa" value={participant} disabled={saving} onChange={setParticipant}
-          options={participants.map(row => ({ id: row.uid, label: row.nama + ' · ' + (row.nim ?? '—')
-            + (liveClass?.pesertaUids.includes(row.uid) ? ' · Terdaftar' : '') }))} />
-          : <ScreenState title="Memuat peserta…" loading />}
-      </> : <>
-        {catalogError ? <Notice message={catalogError} /> : null}
-        <Dropdown label="Nama kelas" value={className} disabled={saving}
-          options={[...new Set(catalog.map(row => row.nama))].map(nama => ({ id: nama, label: nama }))}
-          onChange={nama => { setClassName(nama); setCatalogId(''); }} />
-        <Dropdown label="Nama praktikum" value={catalogId} disabled={saving}
-          options={catalog.filter(row => row.nama === className).map(row => ({ id: row.id, label: row.praktikum }))}
-          onChange={setCatalogId} />
-      </>}
+    {rosterClass ? <Sheet list visible title={'Peserta ' + rosterClass.nama} onClose={close}
+      footer={<Action label="Selesai" variant="secondary" onPress={close} />}>
+      {rosterError ? <Notice message={rosterError} /> : null}
+      {!liveClass ? <Notice message="Kelas sudah tidak tersedia." />
+        : !participants ? <ScreenState title="Memuat peserta…" loading />
+          : <FlatList data={shown} keyExtractor={row => row.uid} keyboardShouldPersistTaps="handled"
+            ListHeaderComponent={<View style={styles.search}>
+              <Text style={type.muted}>{rosterClass.praktikum} · {liveClass.pesertaUids.length} peserta terdaftar</Text>
+              <Field accessibilityLabel="Cari peserta" placeholder="Cari nama atau NIM" value={search} onChangeText={setSearch} />
+            </View>}
+            ListEmptyComponent={<ScreenState title={participants.length ? 'Tidak ada peserta yang cocok' : 'Belum ada peserta'} />}
+            renderItem={({ item }) => <View style={styles.participant}>
+              <Text style={type.body}>{item.nama}</Text>
+              <Text style={type.mono}>NIM {item.nim ?? '—'}{item.kelasAkademik ? ' · Kelas akademik ' + item.kelasAkademik : ''}</Text>
+            </View>} />}
     </Sheet> : null}
   </View>;
 }
@@ -131,11 +93,12 @@ export function KelolaTab({ asistenId, notificationSessionId }: { asistenId?: st
 const styles = StyleSheet.create({
   container: { flex: 1 },
   tabs: { paddingHorizontal: space.gutter, paddingTop: space.md },
-  start: { alignSelf: 'flex-start', maxWidth: '100%' },
   card: { overflow: 'hidden' },
   classIdentity: { padding: space.inset, gap: space.xs },
   classActions: {
     borderTopWidth: 1, borderTopColor: color.line, paddingHorizontal: space.inset, paddingVertical: space.xs,
     flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: space.xs,
   },
+  search: { gap: space.sm, paddingBottom: space.sm },
+  participant: { paddingVertical: space.sm, borderBottomWidth: 1, borderBottomColor: color.line, gap: space.xs },
 });

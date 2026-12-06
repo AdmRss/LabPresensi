@@ -15,7 +15,9 @@ const paymentBodies = {
   PAYMENT_SUCCESS: 'Pembayaran denda berhasil diverifikasi.',
   PAYMENT_FAILED: 'Pembayaran denda gagal. Ketuk untuk melihat tagihan.',
 };
-const MESSAGE_TTL_MS = 5 * 60_000;
+// "Sesi dibuka" cepat basi; kabar lain tetap berguna walau perangkat baru online kemudian.
+const SESSION_OPENED_TTL_MS = 15 * 60_000;
+const MESSAGE_TTL_MS = 24 * 60 * 60_000;
 const RETRY_CODES = new Set([
   'messaging/server-unavailable', 'messaging/message-rate-exceeded', 'messaging/device-message-rate-exceeded',
 ]);
@@ -23,7 +25,7 @@ const INVALID_TOKEN_CODES = new Set(['messaging/invalid-registration-token', 'me
 
 type Messaging = {
   send(message: { token: string; data: NotificationPayload & { tag: string }; notification: { title: string; body: string };
-    android: { ttl: number; notification: { channelId: string; tag: string; visibility: 'private' } } }): Promise<string>;
+    android: { ttl: number; priority: 'high'; notification: { channelId: string; tag: string; visibility: 'private' } } }): Promise<string>;
 };
 
 type FirestoreEvent = {
@@ -81,9 +83,13 @@ export function createNotificationFunctions(store: NotificationStore, messaging:
           await messaging.send({ token: claim.token.token, data: { ...payload, tag: eventId },
             notification: { title: NOTIFICATION_TITLE, body: Object.hasOwn(paymentBodies, draft.eventType)
               ? paymentBodies[draft.eventType as keyof typeof paymentBodies] : NOTIFICATION_BODY },
-            android: { ttl: MESSAGE_TTL_MS, notification: { channelId: ANDROID_CHANNEL, tag: eventId, visibility: 'private' } } });
+            android: { ttl: draft.eventType === 'SESSION_OPENED' ? SESSION_OPENED_TTL_MS : MESSAGE_TTL_MS, priority: 'high',
+              notification: { channelId: ANDROID_CHANNEL, tag: eventId, visibility: 'private' } } });
         } catch (error) {
           outcome = sendOutcome(error);
+          // Token tidak ikut dicatat.
+          console.error('Pengiriman notifikasi gagal.', { eventId, eventType: draft.eventType, outcome,
+            code: error && typeof error === 'object' && 'code' in error ? error.code : 'unknown' });
         }
 
         if (await store.finish(eventId, claim.token, claim.attempt, outcome)) needsRetry = true;

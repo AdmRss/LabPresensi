@@ -13,7 +13,7 @@ export function useStudentSchedule() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (authLoading || !user || user.role !== 'PRAKTIKAN') return;
+    if (authLoading || !user || user.role !== 'praktikan') return;
     return subscribeToStudentSessions(
       user.uid,
       rows => { setSessions(rows); setError(null); },

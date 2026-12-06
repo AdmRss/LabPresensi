@@ -96,12 +96,29 @@ export function ScreenHeading({ title, action, children }: { title: string; acti
   );
 }
 
-export function FieldGroup({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function FieldGroup({ label, hint, error, children }: {
+  label: string; hint?: string; error?: string; children: ReactNode;
+}) {
   return (
     <View style={styles.fieldGroup}>
       <Text style={type.label}>{label}</Text>
       {hint ? <Text style={type.muted}>{hint}</Text> : null}
       {children}
+      {error ? <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.fieldError}>{error}</Text> : null}
+    </View>
+  );
+}
+
+export function PasswordField(props: Omit<TextInputProps, 'secureTextEntry'>) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <View style={styles.passwordRow}>
+      <View style={styles.passwordField}>
+        <Field autoCapitalize="none" autoCorrect={false} {...props} secureTextEntry={!visible} />
+      </View>
+      <Action label={visible ? 'Sembunyikan' : 'Tampilkan'} variant="quiet"
+        accessibilityLabel={(visible ? 'Sembunyikan ' : 'Tampilkan ') + (props.accessibilityLabel ?? 'kata sandi')}
+        onPress={() => setVisible(value => !value)} />
     </View>
   );
 }
@@ -210,6 +227,9 @@ const styles = StyleSheet.create({
   headingText: { flex: 1, minWidth: 0 },
   headingRule: { width: 28, height: 3, backgroundColor: color.cobalt },
   fieldGroup: { gap: space.xs },
+  fieldError: { color: color.danger, fontSize: 13, lineHeight: 18 },
+  passwordRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  passwordField: { flex: 1, minWidth: 0 },
   state: { gap: space.sm, padding: space.inset, alignItems: 'flex-start' },
   stateTitle: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   stateDot: { width: 6, height: 6, borderRadius: 3 },

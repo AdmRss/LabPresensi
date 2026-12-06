@@ -10,6 +10,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { app, auth } from '@/lib/firebase';
 import { createNotificationClient } from './notificationClient';
 import { connectNotificationLifecycle } from './notificationLifecycle';
+import { releaseBeforeLogout } from './services/notificationTokenService';
 
 const client = Platform.OS === 'android' && process.env.EXPO_PUBLIC_ENABLE_NOTIFICATIONS === '1'
   ? createNotificationClient({
@@ -33,14 +34,12 @@ export function useNotificationFeedback() {
 export async function notificationSignOut(uid: string, leave: () => Promise<void>) {
   if (!client) return leave();
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, LOGOUT_BUDGET_MS); });
-    await Promise.race([client.revokeBeforeLogout(uid), deadline]);
+    await releaseBeforeLogout(() => client.revokeBeforeLogout(uid),
+      () => Notifications.unregisterForNotificationsAsync(), LOGOUT_BUDGET_MS);
     if (auth.currentUser?.uid !== uid) throw new Error('Akun sudah berubah.');
     await leave();
   } finally {
-    if (timer) clearTimeout(timer);
     client.finishLogout(uid);
   }
 }
@@ -49,7 +48,7 @@ export function NotificationRuntime({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const navigationReady = !!useRootNavigationState()?.key;
   const viewer = !loading && user && auth.currentUser?.uid === user.uid ? user : null;
-  const viewerUid = viewer && viewer.role !== 'ADMIN' ? viewer.uid : null;
+  const viewerUid = viewer && viewer.role !== 'aslab' ? viewer.uid : null;
   const state = useRef({ viewer, authLoading: loading, navigationReady });
   const lifecycle = useRef<ReturnType<typeof connectNotificationLifecycle> | null>(null);
   const [message, setMessage] = useState<{ uid: string; text: string } | null>(null);

@@ -24,18 +24,18 @@ export function parseNotificationPayload(input: unknown): NotificationPayload | 
 }
 
 export function getNotificationHref(payload: NotificationPayload, viewer: Viewer | null): Href | null {
-  if (!viewer || payload.recipientUid !== viewer.uid || viewer.role === 'ADMIN') return null;
+  if (!viewer || payload.recipientUid !== viewer.uid || viewer.role === 'aslab') return null;
   const params = { notificationEventId: payload.eventId, notificationUid: viewer.uid };
   if (payload.eventType === 'FINE_CREATED' || payload.eventType === 'PAYMENT_SUCCESS' || payload.eventType === 'PAYMENT_FAILED') {
-    return viewer.role === 'PRAKTIKAN' ? { pathname: '/', params: { ...params, tagihanId: payload.relatedDocumentId } } : null;
+    return viewer.role === 'praktikan' ? { pathname: '/', params: { ...params, tagihanId: payload.relatedDocumentId } } : null;
   }
 
   if (payload.eventType === 'PERMISSION_APPROVED' || payload.eventType === 'PERMISSION_REJECTED') {
-    return viewer.role === 'PRAKTIKAN'
+    return viewer.role === 'praktikan'
       ? { pathname: '/', params: { ...params, izinId: payload.relatedDocumentId } }
       : null;
   }
-  if (payload.eventType === 'SESSION_OPENED' && viewer.role !== 'PRAKTIKAN') return null;
+  if (payload.eventType === 'SESSION_OPENED' && viewer.role !== 'praktikan') return null;
 
   return { pathname: '/', params: { ...params, sesiId: payload.relatedDocumentId } };
 }

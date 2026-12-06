@@ -5,17 +5,17 @@ import {
   onSnapshot,
   query,
   setDoc,
-  updateDoc,
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
 
-import { classifyReason } from '@/features/ai/aiService';
 import { confirmedDuplicate } from '@/features/jadwal/services/submission';
 import { subscribeToStudentSessions } from '@/features/jadwal/services/jadwalService';
-import { effectiveSessionStatus } from '@/features/kelola/sessionClock';
-import { db } from '@/lib/firebase';
-import type { AppUser, Izin, Kelas, Result, Sesi } from '@/types';
+import { plannedStartPassed } from '@/features/kelola/sessionClock';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import { app, auth, db } from '@/lib/firebase';
+import type { AnalisisIzin, AppUser, Izin, Kelas, Result, Sesi } from '@/types';
+import { mapCallableError } from '@/utils/firebaseError';
 
 export function subscribeToEligibleSessions(
   uid: string,
@@ -23,9 +23,12 @@ export function subscribeToEligibleSessions(
   onError: (error: unknown) => void,
   onLoadingChange: (loading: boolean) => void,
   onClassCache?: (fromCache: boolean) => void,
+  onCancelled?: (sesiIds: string[]) => void,
 ): Unsubscribe {
-  return subscribeToStudentSessions(uid, rows => onSessions(rows.filter(row => row.status === 'BELUM_DIBUKA')),
-    onError, onLoadingChange, undefined, onClassCache);
+  return subscribeToStudentSessions(uid, rows => {
+    onCancelled?.(rows.filter(row => row.status === 'DIBATALKAN').map(row => row.id));
+    onSessions(rows.filter(row => row.status === 'BELUM_DIBUKA'));
+  }, onError, onLoadingChange, undefined, onClassCache);
 }
 
 export function subscribeToMyIzin(
@@ -53,31 +56,23 @@ export function validReason(alasan: string) {
   return length >= 10 && length <= 500;
 }
 
+/** Analisis AI dijalankan backend setelah pengajuan tersimpan, sehingga kegagalannya tidak menghalangi. */
 export async function submitIzin(sesi: Sesi, user: AppUser, alasan: string): Promise<Result<Izin>> {
-  if (!validReason(alasan)) {
-    return { ok: false, code: 'INVALID_REASON', message: 'Alasan harus berisi 10 sampai 500 karakter.' };
-  }
-  const prediction = await classifyReason(alasan);
-  return createIzin(sesi, user, alasan, prediction.ok ? prediction.kategori : null);
-}
-
-export async function createIzin(
-  sesi: Sesi,
-  user: AppUser,
-  alasan: string,
-  kategoriAI: string | null,
-): Promise<Result<Izin>> {
   alasan = alasan.trim();
   if (!validReason(alasan)) {
     return { ok: false, code: 'INVALID_REASON', message: 'Alasan harus berisi 10 sampai 500 karakter.' };
   }
-  const kelasSnapshot = await getDoc(doc(db, 'kelas', sesi.kelasId));
-  const kelas = kelasSnapshot.exists() ? (kelasSnapshot.data() as Kelas) : null;
+  // Rules hanya mengizinkan peserta membaca kelasnya.
+  const kelasSnapshot = await getDoc(doc(db, 'kelas', sesi.kelasId)).catch(error => {
+    if ((error as { code?: string })?.code === 'permission-denied') return null;
+    throw error;
+  });
+  const kelas = kelasSnapshot?.exists() ? (kelasSnapshot.data() as Kelas) : null;
   if (!kelas || kelas.archived || !kelas.pesertaUids.includes(user.uid)) {
     return { ok: false, code: 'NOT_MEMBER', message: 'Anda bukan peserta kelas sesi ini.' };
   }
-  if (sesi.archived || effectiveSessionStatus(sesi) !== 'BELUM_DIBUKA') {
-    return { ok: false, code: 'SESSION_NOT_AVAILABLE', message: 'Izin hanya dapat diajukan sebelum sesi dibuka.' };
+  if (sesi.archived || sesi.status !== 'BELUM_DIBUKA' || plannedStartPassed(sesi)) {
+    return { ok: false, code: 'SESSION_NOT_AVAILABLE', message: 'Izin hanya dapat diajukan sebelum jam mulai dan sebelum sesi dibuka.' };
   }
 
   const izinId = `${sesi.id}_${user.uid}`;
@@ -92,7 +87,6 @@ export async function createIzin(
     nim: user.nim ?? '',
     sesiLabel: `${sesi.praktikum} - ${sesi.tanggal}`,
     alasan,
-    kategoriAI,
     status: 'MENUNGGU',
     diputuskanOleh: null,
     waktuKeputusan: null,
@@ -129,6 +123,16 @@ export function subscribeToAsistenIzin(
   );
 }
 
+/** Hanya Asprak yang ditugaskan dapat membaca hasil analisis. `null` berarti belum tersedia. */
+export function subscribeAnalysis(
+  izinId: string,
+  onData: (analysis: AnalisisIzin | null) => void,
+  onError: (error: unknown) => void,
+): Unsubscribe {
+  return onSnapshot(doc(db, 'analisisIzin', izinId),
+    snapshot => onData(snapshot.exists() ? (snapshot.data() as AnalisisIzin) : null), onError);
+}
+
 export async function decideIzin(
   request: Izin,
   uid: string,
@@ -138,10 +142,11 @@ export async function decideIzin(
     return { ok: false, code: 'ALREADY_DECIDED', message: 'Pengajuan ini sudah diputuskan.' };
   }
 
-  await updateDoc(doc(db, 'izin', request.id), {
-    status,
-    diputuskanOleh: uid,
-    waktuKeputusan: new Date().toISOString(),
-  });
-  return { ok: true, data: undefined };
+  if (auth.currentUser?.uid !== uid) return { ok: false, code: 'INVALID_USER', message: 'Akun telah berubah.' };
+  try {
+    await httpsCallable(getFunctions(app, 'us-central1'), 'decidePermission')({ izinId: request.id, status });
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return { ok: false, code: 'DECISION_FAILED', message: mapCallableError(error) };
+  }
 }

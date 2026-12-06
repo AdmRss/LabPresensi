@@ -1,8 +1,7 @@
 import type { Role } from '@/types';
 
 export const roleLabels = {
-  ADMIN: 'Admin',
-  ASISTEN: 'Asprak',
-  'ASISTEN LAB': 'Aslab',
-  PRAKTIKAN: 'Praktikan',
+  aslab: 'Asisten Lab',
+  asprak: 'Asprak',
+  praktikan: 'Praktikan',
 } satisfies Record<Role, string>;

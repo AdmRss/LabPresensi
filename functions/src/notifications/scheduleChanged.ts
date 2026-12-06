@@ -21,7 +21,8 @@ export async function scheduleChanged(change: DocumentChange, readClass: ClassRe
   const { before, after } = change;
   const timeChanged = scheduledInstant(before, 'startAt', 'jamMulai') !== scheduledInstant(after, 'startAt', 'jamMulai')
     || scheduledInstant(before, 'endAt', 'jamSelesai') !== scheduledInstant(after, 'endAt', 'jamSelesai');
-  if (!timeChanged) return null;
+  const cancelled = before.status !== 'DIBATALKAN' && after.status === 'DIBATALKAN';
+  if (!timeChanged && !cancelled) return null;
 
   return {
     sourceEventId: change.sourceEventId,

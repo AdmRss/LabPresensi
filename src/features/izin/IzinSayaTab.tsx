@@ -14,16 +14,17 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
   const [focusedId, setFocusedId] = useState(notificationPermissionId);
   const { user, loading: authLoading } = useAuth();
   const [sessions, setSessions] = useState<Sesi[]>([]);
-  const now = useScheduleClock();
-  const upcoming = sessions.filter(row => (row.startAt?.toMillis() ?? scheduledTime(row.tanggal, row.jamMulai)) > now);
-  const filteredUpcoming = upcoming.filter(row => {
-    const haystack = `${row.praktikum} ${row.kelasNama} ${row.lab} ${row.tanggal} ${row.jamMulai}`.toLowerCase();
-    return haystack.includes(sessionSearch.trim().toLowerCase());
-  });
+  const [cancelled, setCancelled] = useState<string[]>([]);
   const [requests, setRequests] = useState<Izin[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [sessionSearch, setSessionSearch] = useState('');
   const [reason, setReason] = useState('');
+  const now = useScheduleClock();
+  const upcoming = sessions.filter(row => row.status === 'BELUM_DIBUKA' && (row.startAt?.toMillis() ?? scheduledTime(row.tanggal, row.jamMulai)) > now);
+  const filteredUpcoming = upcoming.filter(row => {
+    const haystack = `${row.praktikum} ${row.kelasNama} ${row.lab} ${row.tanggal} ${row.jamMulai}`.toLowerCase();
+    return haystack.includes(sessionSearch.trim().toLowerCase());
+  });
   const [fromCache, setFromCache] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -31,7 +32,7 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
   const [feedback, setFeedback] = useState<{ message: string; ok: boolean } | null>(null);
 
   useEffect(() => {
-    if (authLoading || !user || user.role !== 'PRAKTIKAN') return;
+    if (authLoading || !user || user.role !== 'praktikan') return;
     return subscribeToEligibleSessions(
       user.uid,
       setSessions,
@@ -41,11 +42,12 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
       },
       setLoading,
       setFromCache,
+      setCancelled,
     );
   }, [authLoading, user]);
 
   useEffect(() => {
-    if (authLoading || !user || user.role !== 'PRAKTIKAN') return;
+    if (authLoading || !user || user.role !== 'praktikan') return;
     return subscribeToMyIzin(
       user.uid,
       setRequests,
@@ -54,7 +56,7 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
   }, [authLoading, user]);
 
   const submit = async () => {
-    if (!user || user.role !== 'PRAKTIKAN' || submitting) return;
+    if (!user || user.role !== 'praktikan' || submitting) return;
     const alasan = reason.trim();
     const sesi = upcoming.find((item) => item.id === selectedSessionId);
     if (!sesi) {
@@ -80,10 +82,7 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
       }
       setReason('');
       setSelectedSessionId('');
-      setFeedback({
-        ok: true,
-        message: result.data.kategoriAI ? 'Izin berhasil diajukan.' : 'Izin berhasil diajukan. Prediksi AI tidak tersedia.',
-      });
+      setFeedback({ ok: true, message: 'Izin berhasil diajukan. Tunggu keputusan Asprak.' });
     } catch (submitError) {
       setFeedback({ ok: false, message: mapFirebaseError(submitError) });
     } finally {
@@ -91,7 +90,7 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
     }
   };
 
-  const canView = user?.role === 'PRAKTIKAN';
+  const canView = user?.role === 'praktikan';
   const state = error
     ? <ScreenState title="Data izin tidak tersedia" description={error} tone="danger" />
     : authLoading || (canView && loading)
@@ -136,11 +135,10 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
                     )) : (
                       <Text style={type.muted}>Tidak ada sesi yang cocok dengan pencarian.</Text>
                     )}
-                    <FieldGroup label="Alasan izin" hint="Tulis alasan dalam 10–500 karakter.">
+                    <FieldGroup label="Alasan izin" hint="Tulis alasan dalam 10–500 karakter. Teksnya dianalisis otomatis, termasuk oleh layanan AI Google (Gemini), sebagai bahan pertimbangan Asprak. Jangan tulis nomor identitas, data orang lain, atau rincian medis yang tidak perlu.">
                       <Field accessibilityLabel="Alasan izin" editable={!submitting} maxLength={500} multiline onChangeText={setReason} value={reason} />
                       <Text style={[type.mono, styles.counter]}>{reason.trim().length}/500</Text>
                     </FieldGroup>
-                    <Text style={type.muted}>Sentimen model EDOM bersifat eksperimental dan hanya keputusan pendukung.</Text>
                     <Action label="Kirim pengajuan" tactile busy={submitting} onPress={() => void submit()} />
                   </>
                 )}
@@ -159,7 +157,7 @@ export function IzinSayaTab({ notificationPermissionId }: { notificationPermissi
             <PermitBadge status={item.status} />
           </View>
           <Text style={type.body}>{item.alasan}</Text>
-          <Text style={type.muted}>Sentimen EDOM eksperimental · {item.kategoriAI ?? 'Tidak dapat dianalisis'}</Text>
+          {cancelled.includes(item.sesiId) ? <Notice message="Sesi ini dibatalkan oleh Asprak." tone="warning" /> : null}
         </View>
       )}
     />

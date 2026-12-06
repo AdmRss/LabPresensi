@@ -9,6 +9,7 @@ const sessions = {
   BELUM_DIBUKA: { label: 'Belum dibuka', tone: 'warning' },
   DIBUKA: { label: 'Dibuka', tone: 'success' },
   DITUTUP: { label: 'Ditutup', tone: 'neutral' },
+  DIBATALKAN: { label: 'Dibatalkan', tone: 'danger' },
 } as const;
 
 const permits = {
