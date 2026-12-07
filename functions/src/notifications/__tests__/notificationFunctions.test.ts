@@ -6,7 +6,9 @@ import { createFirestoreNotificationStore } from '../firestoreNotificationStore'
 import { createNotificationFunctions } from '../notificationFunctions';
 import type { FirestoreData } from '../types';
 
-function createHarness(send: (token: string) => Promise<void> = async () => {}) {
+type Sent = Parameters<Parameters<typeof createNotificationFunctions>[1]['send']>[0];
+
+function createHarness(send: (token: string) => Promise<void> = async () => {}, inspect: (message: Sent) => void = () => {}) {
   const documents = new Map<string, FirestoreData>([
     ['kelas/k1', { pesertaUids: ['p1', 'p2', 'p1'], asistenId: 'asisten' }],
   ]);
@@ -45,6 +47,7 @@ function createHarness(send: (token: string) => Promise<void> = async () => {}) 
   const handlers = createNotificationFunctions(store, {
     async send(message) {
       await send(message.token);
+      inspect(message);
       const { eventType, recipientUid, relatedDocumentId } = message.data;
       sent.push({ token: message.token, eventType, uid: recipientUid, id: relatedDocumentId });
       return 'accepted';
@@ -84,6 +87,15 @@ test('Sprint 4 P3-T10/T12/T13 payment events reach only the bill owner once per 
   assert.deepEqual(sent.map(row => [row.eventType, row.token, row.id]), [
     ['FINE_CREATED', 'owner', 's1_p1'], ['PAYMENT_SUCCESS', 'owner', 's1_p1'], ['PAYMENT_FAILED', 'owner', 's1_p1'],
   ]);
+});
+
+test('Masa berlaku pesan mengikuti jenis peristiwa', async () => {
+  const ttl: Record<string, number> = {};
+  const { handlers, enroll, change } = createHarness(async () => {}, message => { ttl[message.data.eventType] = message.android.ttl; });
+  await enroll('p1', 'p1');
+  await handlers.onSessionUpdated({ ...change('buka', session, { ...session, status: 'DIBUKA' }), params: { sesiId: 's1' } });
+  await handlers.sendPaymentNotification('FINE_CREATED', 'source/doc', 'denda', 's1_p1', 'p1');
+  assert.deepEqual(ttl, { SESSION_OPENED: 900_000, FINE_CREATED: 86_400_000 });
 });
 
 test('P3-T10 replay preserves the original audience and excludes removed recipients', async () => {
@@ -162,6 +174,17 @@ test('P3-T07 perubahan jadwal WIB menarget peserta dan asisten, migrasi waktu ya
   assert.deepEqual(sent.map(({ eventType, uid }) => [eventType, uid]), [
     ['SCHEDULE_CHANGED', 'p1'], ['SCHEDULE_CHANGED', 'p2'], ['SCHEDULE_CHANGED', 'asisten'],
   ]);
+});
+
+test('Pembatalan sesi diberitahukan sekali kepada peserta dan asisten', async () => {
+  const { handlers, enroll, sent, change } = createHarness();
+  await enroll('p1', 'p1');
+  await enroll('asisten', 'asisten');
+  const event = { ...change('batal', session, { ...session, status: 'DIBATALKAN' }), params: { sesiId: 's1' } };
+  await handlers.onSessionUpdated(event);
+  await handlers.onSessionUpdated(event);
+  assert.deepEqual(sent.map(row => [row.eventType, row.token]).sort(),
+    [['SCHEDULE_CHANGED', 'asisten'], ['SCHEDULE_CHANGED', 'p1']]);
 });
 
 test('P3-T08/T09 kedua keputusan izin dikirim hanya ke pengaju', async () => {

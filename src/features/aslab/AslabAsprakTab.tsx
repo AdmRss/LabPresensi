@@ -1,414 +1,177 @@
-﻿import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { useCallback, useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Dropdown } from '@/components/Dropdown';
-import { Action, Field, FieldGroup, Notice, ScreenHeading, ScreenState, Stamp } from '@/components/Interface';
+import { Action, Field, Notice, ScreenHeading, ScreenState, Stamp } from '@/components/Interface';
 import { Sheet } from '@/components/Sheet';
-import { color, space, surface, type } from '@/constants/design';
-import { db } from '@/lib/firebase';
-import type { AppUser, Kelas } from '@/types';
-import { mapFirebaseError } from '@/utils/firebaseError';
-import {
-  assignAsprakToKelas,
-  commitAcceptedAsprakRows,
-  evaluateBulkAsprakRow,
-  findUsersByRole,
-  getAsprakCsvTemplate,
-  parseAndEvaluateAsprakCsv,
-  resolveAsprakIdentifier,
-  type BulkAsprakRow,
-  type BulkSummary,
-} from './aslabService';
+import { space, surface, type } from '@/constants/design';
+import type { AppUser } from '@/types';
+import { assignAsprakToKelas, commitAssignments, describeOutcome } from './aslabService';
+import { BulkImportSheet } from './BulkImportSheet';
+import { toCsv } from './csv';
+import { ASPRAK_COLUMNS, ASPRAK_TEMPLATE, evaluateAssignments, type AssignData, type Draft } from './importRows';
+import type { AslabData } from './useAslabData';
 
-export function AslabAsprakTab() {
-  const [kelasList, setKelasList] = useState<Kelas[]>();
-  const [asprakUsers, setAsprakUsers] = useState<AppUser[]>([]);
+function AssignSheet({ data, course, initialKelasId, onClose, onSaved }: {
+  data: AslabData; course: string; initialKelasId: string; onClose: () => void; onSaved: (message: string) => void;
+}) {
+  const classes = data.classes.filter(row => row.praktikum === course);
+  const labs = data.labs.filter(lab => lab.praktikum === course);
+  const [kelasId, setKelasId] = useState(initialKelasId);
+  const [lokasiId, setLokasiId] = useState('');
+  const [term, setTerm] = useState('');
+  const [picked, setPicked] = useState<AppUser>();
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
 
-  // Single assign state (SRS-005)
-  const [singleOpen, setSingleOpen] = useState(false);
-  const [selectedKelasId, setSelectedKelasId] = useState('');
-  const [identifierInput, setIdentifierInput] = useState('');
-  const [singleError, setSingleError] = useState('');
-  const [singleSuccess, setSingleSuccess] = useState('');
+  const target = classes.find(row => row.id === kelasId);
+  const current = data.asprak.find(row => row.uid === target?.asistenId);
+  const chosenLab = lokasiId || target?.lokasiId || '';
+  const labChanged = Boolean(target && chosenLab && chosenLab !== target.lokasiId);
+  const same = Boolean(picked && target?.asistenId === picked.uid && !labChanged);
+  const query = term.trim().toLowerCase();
+  const matches = data.asprak.filter(row => !query || row.nama.toLowerCase().includes(query)
+    || row.email.toLowerCase().includes(query) || (row.nim ?? '').includes(query)).slice(0, 8);
 
-  // Separate bulk import state (SRS-005)
-  const [bulkOpen, setBulkOpen] = useState(false);
-  const [showTemplate, setShowTemplate] = useState(false);
-  const [csvInput, setCsvInput] = useState('');
-  const [rows, setRows] = useState<BulkAsprakRow[]>([]);
-  const [editingIndex, setEditingIndex] = useState<number | null>(null);
-  const [draftIdentifier, setDraftIdentifier] = useState('');
-  const [draftKelasId, setDraftKelasId] = useState('');
-  const [bulkError, setBulkError] = useState('');
-  const [summary, setSummary] = useState<BulkSummary>();
+  async function confirm() {
+    if (!picked || !target || busy) return;
+    setBusy(true);
+    setError('');
+    const result = await assignAsprakToKelas(target.id, picked.uid, labChanged ? chosenLab : undefined);
+    setBusy(false);
+    if (!result.ok) return setError(result.message);
+    onSaved(`${picked.nama} ditugaskan ke ${target.nama}. ${describeOutcome(result.data)}`.trim());
+    onClose();
+  }
 
-  useEffect(() => {
-    const unsub = onSnapshot(
-      collection(db, 'kelas'),
-      snap => {
-        const list = snap.docs
-          .map(d => ({ ...(d.data() as Kelas), id: d.id }))
-          .filter(k => !k.archived);
-        setKelasList(list);
-      },
-      err => setError(mapFirebaseError(err)),
-    );
-    return () => unsub();
-  }, []);
+  const close = () => { if (!busy) onClose(); };
 
-  useEffect(() => {
-    let active = true;
-    void findUsersByRole('ASISTEN').then(res => {
-      if (!active) return;
-      if (res.ok) setAsprakUsers(res.data);
-      else setError(res.message);
-    });
-    return () => { active = false; };
-  }, []);
-
-  const kelasById = useMemo(
-    () => new Map<string, Kelas>((kelasList ?? []).map(k => [k.id, k])),
-    [kelasList],
+  return (
+    <Sheet visible title="Tugaskan Asprak" onClose={close}
+      footer={<>
+        <Action label="Batal" variant="secondary" disabled={busy} onPress={close} />
+        <Action label="Konfirmasi tugas" busy={busy} disabled={!picked || !target || !chosenLab || same}
+          onPress={() => void confirm()} />
+      </>}>
+      <Text style={type.muted}>{course}</Text>
+      <Dropdown label="Kelas praktikum" value={kelasId} disabled={busy}
+        options={classes.map(row => ({ id: row.id, label: row.nama }))}
+        onChange={value => { setKelasId(value); setLokasiId(''); }} />
+      <Dropdown label="Laboratorium penugasan" value={chosenLab} disabled={busy || !target}
+        options={labs.map(lab => ({ id: lab.id, label: lab.nama }))} onChange={setLokasiId} />
+      {picked ? (
+        <View style={[surface.panel, styles.card]}>
+          <Text style={type.title}>{picked.nama}</Text>
+          <Text style={type.muted}>{picked.email}</Text>
+          <Action label="Ganti pilihan" variant="quiet" disabled={busy} onPress={() => setPicked(undefined)} />
+        </View>
+      ) : <>
+        <Field accessibilityLabel="Cari akun Asprak" placeholder="Cari nama, email, atau NIM" autoCapitalize="none"
+          autoCorrect={false} value={term} onChangeText={setTerm} />
+        {!matches.length ? <Notice tone="warning"
+          message="Akun Asprak tidak ditemukan. Akun Asprak dibuat lewat provisioning, bukan dari menu ini." /> : null}
+        {matches.map(person => (
+          <Pressable key={person.uid} accessibilityRole="button" accessibilityLabel={'Pilih ' + person.nama}
+            onPress={() => setPicked(person)} style={[surface.panel, styles.card]}>
+            <Text style={type.title}>{person.nama}</Text>
+            <Text style={type.muted}>{person.email}</Text>
+          </Pressable>
+        ))}
+      </>}
+      {same ? <Notice tone="info" message="Asprak ini sudah ditugaskan pada kelas dan lab tersebut." /> : null}
+      {picked && current && current.uid !== picked.uid ? <Notice tone="warning"
+        message={`${current.nama} akan digantikan. Rekap sesi selesai tetap miliknya; sesi mendatang diserahterimakan.`} /> : null}
+      {labChanged ? <Notice tone="info" message="Lab bawaan kelas ikut diperbarui. Jadwal sesi yang sudah dibuat tidak diubah." /> : null}
+      {error ? <Notice message={error} /> : null}
+    </Sheet>
   );
+}
 
-  const asprakByUid = useMemo(
-    () => new Map<string, AppUser>(asprakUsers.map(u => [u.uid, u])),
-    [asprakUsers],
+function AssignmentImport({ data, course, onClose }: { data: AslabData; course: string; onClose: () => void }) {
+  const classes = data.classes.filter(row => row.praktikum === course);
+  const labs = data.labs.filter(lab => lab.praktikum === course);
+  const evaluate = useCallback((drafts: Draft[]) => evaluateAssignments(drafts, {
+    asprak: data.asprak,
+    praktikanEmails: new Set(data.praktikan.map(row => row.email.toLowerCase())),
+    classes: data.classes.filter(row => row.praktikum === course),
+    labs: data.labs.filter(lab => lab.praktikum === course),
+  }), [data, course]);
+  // Template memakai nama kelas dan lab yang benar-benar ada agar mudah diisi.
+  const sample = classes.length
+    ? toCsv([['email', 'kelas', 'lab'], ...classes.map(row => [
+      data.asprak.find(person => person.uid === row.asistenId)?.email ?? 'asprak@kampus.ac.id',
+      row.nama, labs.find(lab => lab.id === row.lokasiId)?.nama ?? ''])])
+    : ASPRAK_TEMPLATE;
+
+  return (
+    <BulkImportSheet<AssignData>
+      title="Impor penugasan Asprak"
+      columns={ASPRAK_COLUMNS}
+      template={{ name: 'template-asprak.csv', content: sample }}
+      evaluate={evaluate}
+      commit={commitAssignments}
+      describeRow={draft => `${draft.values.email || '(tanpa email)'} → ${draft.values.kelas || '(tanpa kelas)'}`}
+      onClose={onClose}
+    />
   );
+}
 
-  const handleSingleAssign = async () => {
-    if (saving) return;
-    setSingleError('');
-    setSingleSuccess('');
-
-    if (!selectedKelasId) {
-      setSingleError('Pilih kelas/praktikum tujuan terlebih dahulu.');
-      return;
-    }
-
-    const resolved = resolveAsprakIdentifier(identifierInput, asprakUsers);
-    if (!resolved.ok || !resolved.user) {
-      setSingleError(resolved.error ?? 'Asprak tidak valid.');
-      return;
-    }
-
-    const target = kelasById.get(selectedKelasId);
-    if (target?.asistenId === resolved.user.uid) {
-      setSingleError('Asprak tersebut sudah ditugaskan pada kelas ini.');
-      return;
-    }
-
-    setSaving(true);
-    const res = await assignAsprakToKelas(selectedKelasId, resolved.user.uid);
-    setSaving(false);
-
-    if (!res.ok) {
-      setSingleError(res.message);
-      return;
-    }
-    setSingleSuccess(`${resolved.user.nama} ditugaskan ke ${target?.nama ?? selectedKelasId}.`);
-    setIdentifierInput('');
-  };
-
-  const reevaluateAllRows = (nextRows: BulkAsprakRow[]) => {
-    const seenKelas = new Set<string>();
-    return nextRows.map(r => {
-      const evaluated = evaluateBulkAsprakRow(
-        {
-          rowNumber: r.rowNumber,
-          identifier: r.identifier,
-          targetKelasId: r.targetKelasId,
-        },
-        asprakUsers,
-        kelasById,
-        seenKelas,
-        r.status === 'REJECTED' || r.status === 'ACCEPTED' ? r.status : undefined,
-      );
-      if (evaluated.targetKelasId) {
-        seenKelas.add(evaluated.targetKelasId);
-      }
-      return evaluated;
-    });
-  };
-
-  const handleParseCsv = () => {
-    setBulkError('');
-    setSummary(undefined);
-    setEditingIndex(null);
-    const parsed = parseAndEvaluateAsprakCsv(csvInput, asprakUsers, kelasList ?? []);
-    if (!parsed.length) {
-      setBulkError('Masukkan baris CSV Asprak terlebih dahulu.');
-      return;
-    }
-    setRows(parsed);
-  };
-
-  const setRowDecision = (idx: number, decision: 'ACCEPTED' | 'REJECTED') => {
-    setRows(prev => {
-      const updated = prev.map((r, i) => (i === idx ? { ...r, status: decision } : r));
-      return reevaluateAllRows(updated);
-    });
-  };
-
-  const beginEditRow = (idx: number) => {
-    const target = rows[idx];
-    if (!target) return;
-    setEditingIndex(idx);
-    setDraftIdentifier(target.identifier);
-    setDraftKelasId(target.targetKelasId);
-  };
-
-  const saveRowEdit = () => {
-    if (editingIndex === null) return;
-    setRows(prev => {
-      const updated = prev.map((r, i) =>
-        i === editingIndex
-          ? {
-              ...r,
-              identifier: draftIdentifier.trim(),
-              targetKelasId: draftKelasId.trim(),
-              status: 'VALID' as const,
-            }
-          : r,
-      );
-      return reevaluateAllRows(updated);
-    });
-    setEditingIndex(null);
-  };
-
-  const handleCommitBulk = async () => {
-    if (!rows.length || saving) return;
-    setSaving(true);
-    setBulkError('');
-    const res = await commitAcceptedAsprakRows(rows);
-    setSaving(false);
-    if (!res.ok) {
-      setBulkError(res.message);
-      return;
-    }
-    setSummary(res.data);
-  };
-
-  const kelasOptions = (kelasList ?? []).map(k => ({
-    id: k.id,
-    label: `${k.praktikum} · ${k.nama}`,
-  }));
+export function AslabAsprakTab({ data, course, selector }: { data: AslabData; course: string; selector: ReactNode }) {
+  const [assigning, setAssigning] = useState<string>();
+  const [importing, setImporting] = useState(false);
+  const [success, setSuccess] = useState('');
+  const classes = data.classes.filter(row => row.praktikum === course);
+  const labName = (id?: string) => data.labs.find(lab => lab.id === id)?.nama ?? 'Lab belum ditetapkan';
 
   return (
     <>
-      <ScrollView contentContainerStyle={surface.page}>
-        <ScreenHeading title="Kelola Asprak" />
-        <View style={styles.topActions}>
-          <Action
-            label="+ Tugaskan Asprak"
-            disabled={saving}
-            onPress={() => {
-              setSingleError('');
-              setSingleSuccess('');
-              setSingleOpen(true);
-            }}
-          />
-          <Action
-            label="Bulk import Asprak (CSV)"
-            variant="secondary"
-            disabled={saving}
-            onPress={() => {
-              setBulkError('');
-              setSummary(undefined);
-              setRows([]);
-              setBulkOpen(true);
-            }}
-          />
-        </View>
+      <ScrollView contentContainerStyle={[surface.page, surface.column]}>
+        <ScreenHeading title="Penugasan Asprak">{selector}</ScreenHeading>
+        {!classes.length ? <Notice tone="info" message="Buat kelas praktikum pada menu Kelas sebelum menugaskan Asprak." /> : null}
+        <Action label="Tugaskan satu Asprak" disabled={!classes.length}
+          onPress={() => { setSuccess(''); setAssigning(''); }} />
+        <Action label="Impor penugasan dari CSV" variant="secondary" disabled={!classes.length}
+          onPress={() => { setSuccess(''); setImporting(true); }} />
+        {success ? <Notice tone="success" message={success} /> : null}
 
-        {error ? <Notice message={error} /> : null}
-
-        {!kelasList ? (
-          <ScreenState title="Memuat penugasan Asprak..." loading />
-        ) : kelasList.length === 0 ? (
-          <ScreenState title="Belum ada kelas praktikum" description="Belum ada kelas untuk penugasan Asprak." />
-        ) : (
-          kelasList.map(kelas => {
-            const assigned = asprakByUid.get(kelas.asistenId);
-            return (
-              <View key={kelas.id} style={[surface.panel, styles.card]}>
-                <View style={styles.rowHeader}>
-                  <Text style={type.title}>{kelas.praktikum}</Text>
-                  <Stamp label="ASISTEN" />
-                </View>
-                <Text style={type.body}>{kelas.nama}</Text>
-                <Text style={type.muted}>
-                  Asprak: {assigned ? `${assigned.nama} (${assigned.email})` : kelas.asistenId || 'Belum ditugaskan'}
-                </Text>
-              </View>
-            );
-          })
-        )}
-      </ScrollView>
-
-      {/* Single Asprak Assignment Sheet (SRS-005) */}
-      {singleOpen ? (
-        <Sheet
-          visible
-          title="Tugaskan Asprak ke Kelas"
-          onClose={() => { if (!saving) setSingleOpen(false); }}
-          footer={
-            <>
-              <Action label="Tutup" variant="secondary" disabled={saving} onPress={() => setSingleOpen(false)} />
-              <Action label="Simpan" busy={saving} onPress={() => void handleSingleAssign()} />
-            </>
-          }
-        >
-          <Dropdown
-            label="Kelas / Praktikum"
-            value={selectedKelasId}
-            disabled={saving}
-            options={kelasOptions}
-            onChange={setSelectedKelasId}
-          />
-          <FieldGroup label="Email / UID / NIM Asprak">
-            <Field
-              value={identifierInput}
-              editable={!saving}
-              autoCapitalize="none"
-              onChangeText={setIdentifierInput}
-              placeholder="Contoh: asprak1@kampus.ac.id"
-            />
-          </FieldGroup>
-          {singleError ? <Notice message={singleError} /> : null}
-          {singleSuccess ? <Notice message={singleSuccess} tone="success" /> : null}
-        </Sheet>
-      ) : null}
-
-      {/* Separate Bulk Asprak Import Sheet (SRS-005) */}
-      {bulkOpen ? (
-        <Sheet
-          visible
-          title="Bulk Import Asprak"
-          onClose={() => { if (!saving) setBulkOpen(false); }}
-          footer={
-            <>
-              <Action label="Tutup" variant="secondary" disabled={saving} onPress={() => setBulkOpen(false)} />
-              {rows.length > 0 ? (
-                <Action label="Simpan baris diterima" busy={saving} onPress={() => void handleCommitBulk()} />
-              ) : null}
-            </>
-          }
-        >
-          <View style={styles.topActions}>
-            <Action
-              label={showTemplate ? 'Sembunyikan template CSV' : 'Lihat template CSV Asprak'}
-              variant="quiet"
-              onPress={() => setShowTemplate(prev => !prev)}
-            />
-            <Action
-              label="Isi contoh template"
-              variant="quiet"
-              onPress={() => {
-                setCsvInput(getAsprakCsvTemplate());
-                setShowTemplate(true);
-              }}
-            />
-          </View>
-
-          {showTemplate ? (
-            <View style={[surface.panel, styles.templateBox]}>
-              <Text style={type.label}>Template CSV Khusus Asprak</Text>
-              <Text style={type.muted}>Kolom: identifier (email/UID/NIM),targetKelasId</Text>
-              <Text style={type.mono}>{getAsprakCsvTemplate()}</Text>
+        <Text accessibilityRole="header" style={type.heading}>Penugasan per kelas</Text>
+        {!classes.length ? <ScreenState title="Belum ada kelas praktikum" /> : classes.map(row => {
+          const person = data.asprak.find(item => item.uid === row.asistenId);
+          return (
+            <View key={row.id} style={[surface.panel, styles.card]}>
+              <Text style={type.title}>{row.nama}</Text>
+              <Text style={type.muted}>{labName(row.lokasiId)}</Text>
+              {person
+                ? <Text style={type.body}>{person.nama} · {person.email}</Text>
+                : <Stamp label="Belum ada Asprak" tone="warning" />}
+              <Action label={person ? 'Ganti Asprak atau lab' : 'Tugaskan'} variant="quiet"
+                accessibilityLabel={(person ? 'Ganti Asprak ' : 'Tugaskan Asprak ') + row.nama}
+                onPress={() => { setSuccess(''); setAssigning(row.id); }} />
             </View>
-          ) : null}
+          );
+        })}
 
-          <FieldGroup label="Data CSV Asprak">
-            <Field
-              multiline
-              value={csvInput}
-              editable={!saving}
-              autoCapitalize="none"
-              onChangeText={setCsvInput}
-              placeholder="identifier,targetKelasId"
-            />
-          </FieldGroup>
-
-          <Action label="Proses & pratinjau baris" variant="secondary" disabled={saving} onPress={handleParseCsv} />
-
-          {bulkError ? <Notice message={bulkError} /> : null}
-
-          {summary ? (
-            <View style={[surface.panel, styles.card]}>
-              <Text style={type.title}>Ringkasan Import Asprak</Text>
+        <Text accessibilityRole="header" style={type.heading}>Akun Asprak</Text>
+        {!data.asprak.length ? <ScreenState title="Belum ada akun Asprak" /> : data.asprak.map(person => {
+          const held = data.classes.filter(row => row.asistenId === person.uid);
+          return (
+            <View key={person.uid} style={[surface.panel, styles.card]}>
+              <Text style={type.title}>{person.nama}</Text>
+              <Text style={type.muted}>{person.email}</Text>
               <Text style={type.body}>
-                Total: {summary.total} · Berhasil: {summary.accepted} · Ditolak: {summary.rejected} · Gagal: {summary.failed}
+                {held.length ? held.map(row => `${row.praktikum} · ${row.nama}`).join('\n') : 'Belum bertugas dalam lingkup Anda.'}
               </Text>
-              {summary.reasons.map((r, i) => (
-                <Text key={i} style={type.muted}>{r}</Text>
-              ))}
             </View>
-          ) : null}
-
-          {rows.map((row, idx) => (
-            <View key={`${row.rowNumber}-${idx}`} style={[surface.panel, styles.card]}>
-              <View style={styles.rowHeader}>
-                <Text style={type.title}>Baris {row.rowNumber}: {row.identifier || '(Kosong)'}</Text>
-                <Stamp label={row.status} />
-              </View>
-              <Text style={type.muted}>
-                Kelas: {kelasById.get(row.targetKelasId)?.nama ?? row.targetKelasId}
-                {row.resolvedName ? ` · ${row.resolvedName}` : ''}
-              </Text>
-              {row.errors.map((errMsg, errIdx) => (
-                <Text key={errIdx} style={[type.muted, styles.errText]}>• {errMsg}</Text>
-              ))}
-              <View style={styles.cardActions}>
-                <Action label="Edit baris" variant="quiet" disabled={saving} onPress={() => beginEditRow(idx)} />
-                <Action
-                  label="Terima"
-                  variant="quiet"
-                  disabled={saving || row.errors.length > 0}
-                  onPress={() => setRowDecision(idx, 'ACCEPTED')}
-                />
-                <Action
-                  label="Tolak"
-                  variant="danger"
-                  disabled={saving}
-                  onPress={() => setRowDecision(idx, 'REJECTED')}
-                />
-              </View>
-            </View>
-          ))}
-
-          {editingIndex !== null ? (
-            <View style={[surface.panel, styles.card]}>
-              <Text style={type.title}>Ubah Baris #{rows[editingIndex]?.rowNumber}</Text>
-              <FieldGroup label="Identifier (Email/UID/NIM)">
-                <Field value={draftIdentifier} autoCapitalize="none" onChangeText={setDraftIdentifier} />
-              </FieldGroup>
-              <Dropdown
-                label="Kelas tujuan"
-                value={draftKelasId}
-                options={kelasOptions}
-                onChange={setDraftKelasId}
-              />
-              <View style={styles.cardActions}>
-                <Action label="Batal edit" variant="secondary" onPress={() => setEditingIndex(null)} />
-                <Action label="Terapkan" onPress={saveRowEdit} />
-              </View>
-            </View>
-          ) : null}
-        </Sheet>
-      ) : null}
+          );
+        })}
+      </ScrollView>
+      {assigning !== undefined ? <AssignSheet data={data} course={course} initialKelasId={assigning}
+        onSaved={setSuccess} onClose={() => setAssigning(undefined)} /> : null}
+      {importing ? <AssignmentImport data={data} course={course} onClose={() => setImporting(false)} /> : null}
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  topActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginBottom: space.md },
-  card: { padding: space.inset, gap: space.xs, marginBottom: space.sm },
-  cardActions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: space.xs },
-  templateBox: { padding: space.md, gap: space.xs, marginVertical: space.xs },
-  rowHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.xs },
-  errText: { color: color.cobalt },
+  card: { padding: space.md, gap: space.xs },
 });

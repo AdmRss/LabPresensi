@@ -1,4 +1,4 @@
-import { Slot } from 'expo-router';
+import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
 import { AuthProvider } from '@/features/auth/AuthContext';
@@ -9,7 +9,7 @@ export default function RootLayout() {
     <AuthProvider wrapSignOut={notificationSignOut}>
       <StatusBar style="dark" />
       <NotificationRuntime>
-        <Slot />
+        <Stack screenOptions={{ headerShown: false }} />
       </NotificationRuntime>
     </AuthProvider>
   );

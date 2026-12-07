@@ -36,6 +36,16 @@ yarn-error.*
 !.env.example
 !.env.android-emulator.example
 !functions/.env.local.example
+# parameter deploy cloud, tanpa rahasia
+!functions/.env.labpresensi
+
+# rahasia dan hasil build Functions. Ditulis juga di sini karena EAS tidak membaca .gitignore di subfolder.
+.secret.local
+functions/lib/
+
+# kunci service account
+*service-account*.json
+*firebase-adminsdk*.json
 
 # typescript
 *.tsbuildinfo
@@ -51,3 +61,11 @@ example
 
 # Firebase configuration
 google-services.json
+
+# Log emulator Firebase
+firebase-debug.log
+firestore-debug.log
+pubsub-debug.log
+ui-debug.log
+# folder sementara ekspor emulator (berisi data akun uji)
+firebase-export-*/

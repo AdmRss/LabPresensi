@@ -1,11 +1,7 @@
 import * as Location from "expo-location";
 
-export type LocationSample = {
-  latitude: number;
-  longitude: number;
-  accuracyMeters: number | null;
-  timestamp: number;
-};
+import type { LocationSample } from '../../../../functions/src/attendance/geo';
+export type { LocationSample } from '../../../../functions/src/attendance/geo';
 
 export class LocationServiceError extends Error {
   constructor(message: string) {
@@ -38,7 +34,7 @@ export async function getCurrentLocation(): Promise<LocationSample> {
 
   if (!permissionGranted) {
     throw new LocationServiceError(
-      "Location permission was denied. Please allow location access.",
+      "Izin lokasi ditolak. Izinkan akses lokasi untuk presensi.",
     );
   }
 
@@ -46,7 +42,7 @@ export async function getCurrentLocation(): Promise<LocationSample> {
 
   if (!servicesEnabled) {
     throw new LocationServiceError(
-      "Location services are disabled. Please enable GPS.",
+      "GPS mati. Aktifkan layanan lokasi lalu periksa kembali.",
     );
   }
 
@@ -63,7 +59,7 @@ export async function getCurrentLocation(): Promise<LocationSample> {
     };
   } catch {
     throw new LocationServiceError(
-      "Unable to retrieve your location. Please try again.",
+      "Posisi belum tersedia. Periksa lokasi kembali.",
     );
   }
 }

@@ -87,3 +87,16 @@ export function mapFirebaseError(error: unknown): string {
   return 'Terjadi kesalahan. Silakan coba lagi.';
 }
 
+
+/**
+ * Callable backend sudah mengirim pesan Bahasa Indonesia untuk penolakan.
+ * Kegagalan transport hanya membawa kode, sehingga dipetakan di sini.
+ */
+export function mapCallableError(error: unknown): string {
+  const code = getErrorCode(error)?.replace('functions/', '') ?? '';
+  if (['internal', 'unavailable', 'deadline-exceeded', 'not-found', 'unknown'].includes(code)) {
+    return 'Layanan server tidak dapat dihubungi. Periksa koneksi lalu coba lagi.';
+  }
+  // SDK menempelkan status HTTP seperti " [400]" di akhir pesan.
+  return error instanceof Error && error.message ? error.message.replace(/ \[\d{3}\]$/, '') : mapFirebaseError(error);
+}

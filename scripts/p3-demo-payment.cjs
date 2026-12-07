@@ -3,7 +3,7 @@ const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
 
 const projectId = 'demo-labpresensi';
-const webhook = 'http://127.0.0.1:15319/' + projectId + '/us-central1/midtransWebhook';
+const webhook = 'http://127.0.0.1:15319/' + projectId + '/us-central1/duitkuWebhook';
 const mode = process.env.P3_PAYMENT_MODE;
 const amount = Number(process.env.ATTENDANCE_FINE_AMOUNT_IDR);
 
@@ -18,7 +18,7 @@ async function seed(uid, tolerance) {
   const app = initializeApp({ projectId });
   try {
     const db = getFirestore(app);
-    if ((await db.doc('users/' + uid).get()).get('role') !== 'PRAKTIKAN') {
+    if ((await db.doc('users/' + uid).get()).get('role') !== 'praktikan') {
       throw new Error('Praktikan profile was not found in the Firestore Emulator.');
     }
     const id = randomUUID();
@@ -39,16 +39,16 @@ async function seed(uid, tolerance) {
 }
 
 async function settleMock(order) {
-  const signingKey = process.env.MIDTRANS_SANDBOX_SIGNATURE_SECRET_KEY;
-  if (mode !== 'mock' || !signingKey || !/^mock-[0-9a-f-]{36}$/.test(order ?? '')) {
-    throw new Error('Usage in mock mode with a local signature secret: settle MOCK_ORDER_ID');
+  const merchantCode = process.env.DUITKU_MERCHANT_CODE;
+  const apiKey = process.env.DUITKU_API_KEY;
+  if (mode !== 'mock' || !merchantCode || !apiKey || !/^mock-[0-9a-f-]{36}$/.test(order ?? '')) {
+    throw new Error('Usage in mock mode with local Duitku values: settle MOCK_ORDER_ID');
   }
-  const gross = amount + '.00';
-  const signature = createHash('sha512').update(order + '200' + gross + signingKey).digest('hex');
+  const gross = String(amount);
+  const signature = createHash('md5').update(merchantCode + gross + order + apiKey).digest('hex');
   const result = await fetch(webhook, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ order_id: order, gross_amount: gross, status_code: '200', signature_key: signature }),
+    body: new URLSearchParams({ merchantCode, amount: gross, merchantOrderId: order, resultCode: '00', signature }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!result.ok) throw new Error('Mock webhook HTTP ' + result.status);

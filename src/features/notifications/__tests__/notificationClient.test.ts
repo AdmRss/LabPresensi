@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { connectNotificationLifecycle } from '../notificationLifecycle';
 import { getNotificationPermission } from '../services/notificationPermissionService';
-import { createInstallationKeyProvider, createNotificationTokenService } from '../services/notificationTokenService';
+import { createInstallationKeyProvider, createNotificationTokenService, releaseBeforeLogout } from '../services/notificationTokenService';
 import type { NotificationPayload } from '../types';
 import { getNotificationHref, parseNotificationPayload } from '../notificationNavigation';
 
@@ -11,11 +11,23 @@ test('Sprint 4 payment tap opens the owner bill and rejects a different account 
   for (const eventType of ['FINE_CREATED', 'PAYMENT_SUCCESS', 'PAYMENT_FAILED']) {
     const payload = parseNotificationPayload({ eventType, eventId: 'e1', recipientUid: 'p1', relatedDocumentId: 's1_p1' });
     assert.ok(payload);
-    assert.deepEqual(getNotificationHref(payload, { uid: 'p1', role: 'PRAKTIKAN' }),
+    assert.deepEqual(getNotificationHref(payload, { uid: 'p1', role: 'praktikan' }),
       { pathname: '/', params: { notificationEventId: 'e1', notificationUid: 'p1', tagihanId: 's1_p1' } });
-    assert.equal(getNotificationHref(payload, { uid: 'p2', role: 'PRAKTIKAN' }), null);
-    assert.equal(getNotificationHref(payload, { uid: 'p1', role: 'ASISTEN' }), null);
+    assert.equal(getNotificationHref(payload, { uid: 'p2', role: 'praktikan' }), null);
+    assert.equal(getNotificationHref(payload, { uid: 'p1', role: 'asprak' }), null);
   }
+});
+
+test('Logout membuang token perangkat hanya bila pelepasan di server tidak terkonfirmasi', async () => {
+  let discarded = 0;
+  const discard = async () => { discarded++; };
+  await releaseBeforeLogout(async () => ({ ok: true, data: undefined }), discard, 20);
+  assert.equal(discarded, 0);
+  await releaseBeforeLogout(async () => ({ ok: false, code: 'TOKEN_REVOKE_FAILED', message: 'gagal' }), discard, 20);
+  await releaseBeforeLogout(() => new Promise(() => {}), discard, 20);
+  await releaseBeforeLogout(async () => { throw new Error('putus'); }, discard, 20);
+  assert.equal(discarded, 3);
+  await releaseBeforeLogout(() => new Promise(() => {}), () => new Promise(() => {}), 20);
 });
 
 test('P3-T05 logout blocks foreground registration until the Auth transition completes', async () => {
@@ -138,7 +150,7 @@ test('P3-T13 keeps the tap until navigation succeeds', () => {
       eventId: 'tap', eventType: 'SESSION_OPENED', recipientUid: 'p1', relatedDocumentId: 's1',
     }),
     clearLastNotificationResponse() { cleared++; },
-  }, () => ({ viewer: { uid: 'p1', role: 'PRAKTIKAN' }, authLoading: false, navigationReady: true }), () => {
+  }, () => ({ viewer: { uid: 'p1', role: 'praktikan' }, authLoading: false, navigationReady: true }), () => {
     if (++attempts === 1) throw new Error('Navigator is remounting');
   });
   assert.equal(cleared, 0);
@@ -167,7 +179,7 @@ test('P3-T11/T12/T13 handler menyaring akun, menunggu auth dan membuka tujuan da
   }, () => current, (href) => navigation.push(href));
   assert.equal(navigation.length, 0);
 
-  current = { viewer: { uid: 'p1', role: 'PRAKTIKAN' }, authLoading: false, navigationReady: true };
+  current = { viewer: { uid: 'p1', role: 'praktikan' }, authLoading: false, navigationReady: true };
   lifecycle.flush();
   assert.deepEqual(navigation, [{ pathname: '/', params: { izinId: 'sesi1_p1', notificationEventId: 'd1', notificationUid: 'p1' } }]);
   assert.ok(listener);

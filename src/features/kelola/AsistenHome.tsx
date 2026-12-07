@@ -7,7 +7,7 @@ import { color, space, surface, type } from '@/constants/design';
 import { sortSessions } from '@/features/jadwal/services/jadwalService';
 import type { Sesi } from '@/types';
 import { parseDate } from './schedule';
-import { effectiveSessionStatus, scheduledTime } from './sessionClock';
+import { scheduledTime } from './sessionClock';
 import { subscribeSesiList } from './sesiService';
 import { useScheduleClock } from './useScheduleClock';
 
@@ -28,8 +28,8 @@ export function AsistenHome({ asistenId, onKelola, onRekap, onIzin }: {
     setError(undefined);
   }, setError), [asistenId]);
 
-  const open = sessions?.find(session => effectiveSessionStatus(session, now) === 'DIBUKA');
-  const next = open ?? sessions?.find(session => effectiveSessionStatus(session, now) === 'BELUM_DIBUKA'
+  const open = sessions?.find(session => session.status === 'DIBUKA');
+  const next = open ?? sessions?.find(session => session.status === 'BELUM_DIBUKA'
     && (session.endAt?.toMillis() ?? scheduledTime(session.tanggal, session.jamSelesai)) > now);
   const date = next ? parseDate(next.tanggal) : null;
 
@@ -44,7 +44,7 @@ export function AsistenHome({ asistenId, onKelola, onRekap, onIzin }: {
             <Text accessibilityRole="header" style={type.heading}>{next.praktikum}</Text>
             <Text style={type.body}>{date ? dateLabel.format(date) : next.tanggal} · {next.jamMulai}–{next.jamSelesai} WIB</Text>
             <Text style={type.muted}>{[next.kelasNama, next.lab].filter(Boolean).join(' · ')}</Text>
-            <StatusBadge status={effectiveSessionStatus(next, now)} />
+            <StatusBadge status={next.status} />
             <Action label="Kelola sesi" onPress={() => onKelola(next.id)} />
           </View>
         ) : <ScreenState title="Belum ada sesi mendatang" />}

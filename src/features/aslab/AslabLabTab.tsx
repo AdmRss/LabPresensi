@@ -1,638 +1,165 @@
-import { collection, doc, setDoc, updateDoc } from "firebase/firestore";
-import { useEffect, useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useState, type ReactNode } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import {
-    Action,
-    Field,
-    FieldGroup,
-    Notice,
-    ScreenHeading,
-    ScreenState,
-    Stamp,
-} from "@/components/Interface";
-import { Sheet } from "@/components/Sheet";
-import { color, space, surface, type } from "@/constants/design";
-import {
-    subscribeCatalog
-} from "@/features/kelola/kelolaService";
-import { db } from "@/lib/firebase";
-import { mapFirebaseError } from "@/utils/firebaseError";
-import {
-    commitAcceptedLabs,
-    evaluateBulkLabRow,
-    getLabCsvTemplate,
-    parseLabCsv,
-    validateLabCoordinates,
-    validatePositiveNumber,
-    type BulkLabRow,
-    type BulkSummary,
-    type LabRecord,
-} from "./aslabService";
+import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { Dropdown } from '@/components/Dropdown';
+import { Action, Field, FieldGroup, Notice, ScreenHeading, ScreenState, Stamp } from '@/components/Interface';
+import { Sheet } from '@/components/Sheet';
+import { space, surface, type } from '@/constants/design';
+import { commitLabs, manageClass, saveLab, type LabRecord } from './aslabService';
+import { BulkImportSheet } from './BulkImportSheet';
+import { evaluateLabs, LAB_COLUMNS, LAB_COORDINATE, labGaps, labTemplate, readLab, type Draft, type LabData } from './importRows';
+import type { AslabData } from './useAslabData';
 
-type SingleFormState = {
-  id?: string;
-  nama: string;
-  praktikum: string;
-  latitude: string;
-  longitude: string;
-  radiusMeters: string;
-  gracePeriodMinutes: string;
-};
+type Form = { id?: string; values: Record<string, string> };
 
-const emptyForm: SingleFormState = {
-  nama: "",
-  praktikum: "",
-  latitude: "",
-  longitude: "",
-  radiusMeters: "",
-  gracePeriodMinutes: "",
-};
+const NUMBERS = [
+  { key: 'radiusMeters', label: 'Radius presensi (meter)', hint: 'Presensi hanya diterima di dalam radius ini.' },
+  { key: 'gracePeriodMinutes', label: 'Toleransi keterlambatan (menit)', hint: 'Dihitung sejak sesi dibuka.' },
+] as const;
 
-export function AslabLabTab() {
-  const [labs, setLabs] = useState<LabRecord[]>();
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+const toForm = (lab: LabRecord | undefined, course: string): Form => ({
+  id: lab?.id,
+  values: {
+    nama: lab?.nama ?? '',
+    praktikum: lab?.praktikum ?? course,
+    radiusMeters: lab?.radiusMeters?.toString() ?? '',
+    gracePeriodMinutes: lab?.gracePeriodMinutes?.toString() ?? '',
+  },
+});
 
-  // Single lab modal state (SRS-002)
-  const [form, setForm] = useState<SingleFormState>();
-  const [formError, setFormError] = useState("");
+export function AslabLabTab({ data, course, selector }: { data: AslabData; course: string; selector: ReactNode }) {
+  const [form, setForm] = useState<Form>();
+  const [archiving, setArchiving] = useState<LabRecord>();
+  const [importing, setImporting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const labs = data.labs.filter(lab => lab.praktikum === course);
 
-  // Bulk lab import modal state (SRS-003)
-  const [bulkOpen, setBulkOpen] = useState(false);
-  const [showTemplate, setShowTemplate] = useState(false);
-  const [csvInput, setCsvInput] = useState("");
-  const [rows, setRows] = useState<BulkLabRow[]>([]);
-  const [editingRowIndex, setEditingRowIndex] = useState<number | null>(null);
-  const [rowDraft, setRowDraft] = useState<SingleFormState>(emptyForm);
-  const [bulkError, setBulkError] = useState("");
-  const [summary, setSummary] = useState<BulkSummary>();
+  const evaluate = useCallback((drafts: Draft[]) => evaluateLabs(drafts, {
+    courses: data.courses, existingNames: data.labs.map(lab => lab.nama),
+  }), [data]);
 
-  useEffect(() => {
-    return subscribeCatalog<LabRecord>("lokasiPraktikum", setLabs, setError);
-  }, []);
+  function open(lab?: LabRecord) {
+    setError('');
+    setSuccess('');
+    setForm(toForm(lab, course));
+  }
 
-  const existingNames = useMemo(
-    () =>
-      new Set(
-        (labs ?? [])
-          .map((item) => item.nama.trim().toLowerCase())
-          .filter(Boolean),
-      ),
-    [labs],
-  );
-
-  const openSingle = (item?: LabRecord) => {
-    setFormError("");
-    if (!item) {
-      setForm(emptyForm);
-      return;
+  async function save() {
+    if (!form || busy) return;
+    const { data: lab, errors } = readLab(form.values, data.courses);
+    if (!lab) return setError(errors.join(' '));
+    if (data.labs.some(row => row.id !== form.id && row.nama.trim().toLowerCase() === lab.nama.toLowerCase())) {
+      return setError('Nama laboratorium sudah terdaftar.');
     }
-    setForm({
-      id: item.id,
-      nama: item.nama ?? "",
-      praktikum: item.praktikum ?? "",
-      latitude: item.latitude !== undefined ? String(item.latitude) : "",
-      longitude: item.longitude !== undefined ? String(item.longitude) : "",
-      radiusMeters:
-        item.radiusMeters !== undefined ? String(item.radiusMeters) : "",
-      gracePeriodMinutes:
-        item.gracePeriodMinutes !== undefined
-          ? String(item.gracePeriodMinutes)
-          : "",
-    });
-  };
+    setBusy(true);
+    setError('');
+    const result = await saveLab(form.id, lab);
+    setBusy(false);
+    if (!result.ok) return setError(result.message);
+    const gaps = labGaps(lab);
+    setSuccess(`Laboratorium disimpan.${gaps.length ? ` Lengkapi ${gaps.join(', ')} sebelum dipakai presensi.` : ''}`);
+    setForm(undefined);
+  }
 
-  const saveSingle = async () => {
-    if (!form || saving) return;
-    const cleanName = form.nama.trim();
-    if (!cleanName) {
-      setFormError("Nama laboratorium wajib diisi.");
-      return;
-    }
+  async function archive() {
+    if (!archiving || busy) return;
+    setBusy(true);
+    setError('');
+    const result = await manageClass({ action: 'archiveLab', lokasiId: archiving.id });
+    setBusy(false);
+    if (!result.ok) return setError(result.message);
+    setSuccess(`${archiving.nama} diarsipkan.`);
+    setArchiving(undefined);
+  }
 
-    const coords = validateLabCoordinates(form.latitude, form.longitude);
-    if (!coords.ok && coords.error) {
-      setFormError(coords.error);
-      return;
-    }
-
-    const radius = validatePositiveNumber(form.radiusMeters, "Radius");
-    if (!radius.ok && radius.error) {
-      setFormError(radius.error);
-      return;
-    }
-
-    const grace = validatePositiveNumber(
-      form.gracePeriodMinutes,
-      "Grace period",
-    );
-    if (!grace.ok && grace.error) {
-      setFormError(grace.error);
-      return;
-    }
-
-    setSaving(true);
-    setFormError("");
-    try {
-      const payload: Record<string, unknown> = {
-        nama: cleanName,
-        archived: false,
-      };
-      if (form.praktikum.trim()) payload.praktikum = form.praktikum.trim();
-      if (coords.latitude !== undefined) payload.latitude = coords.latitude;
-      if (coords.longitude !== undefined) payload.longitude = coords.longitude;
-      if (radius.value !== undefined) payload.radiusMeters = radius.value;
-      if (grace.value !== undefined) payload.gracePeriodMinutes = grace.value;
-
-      const ref = form.id
-        ? doc(db, "lokasiPraktikum", form.id)
-        : doc(collection(db, "lokasiPraktikum"));
-      await setDoc(ref, payload, { merge: Boolean(form.id) });
-      setSaving(false);
-      setForm(undefined);
-    } catch (e) {
-      setSaving(false);
-      setFormError(mapFirebaseError(e));
-    }
-  };
-
-  const archiveLab = async (item: LabRecord) => {
-    if (saving) return;
-    setSaving(true);
-    setError("");
-    try {
-      await updateDoc(doc(db, "lokasiPraktikum", item.id), { archived: true });
-    } catch (e) {
-      setError(mapFirebaseError(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const parseCsvRows = () => {
-    setBulkError("");
-    setSummary(undefined);
-    setEditingRowIndex(null);
-    const parsed = parseLabCsv(csvInput, existingNames);
-    if (!parsed.length) {
-      setBulkError("Masukkan data CSV terlebih dahulu sesuai format template.");
-      return;
-    }
-    setRows(parsed);
-  };
-
-  const setRowDecision = (
-    index: number,
-    nextStatus: "ACCEPTED" | "REJECTED",
-  ) => {
-    setRows((prev) =>
-      prev.map((item, idx) => {
-        if (idx !== index) return item;
-        if (nextStatus === "REJECTED") {
-          return { ...item, status: "REJECTED" };
-        }
-        return evaluateBulkLabRow(
-          {
-            rowNumber: item.rowNumber,
-            nama: item.nama,
-            praktikum: item.praktikum,
-            latitude: item.latitude,
-            longitude: item.longitude,
-            radiusMeters: item.radiusMeters,
-            gracePeriodMinutes: item.gracePeriodMinutes,
-          },
-          existingNames,
-          "ACCEPTED",
-        );
-      }),
-    );
-  };
-
-  const startEditRow = (index: number) => {
-    const target = rows[index];
-    if (!target) return;
-    setEditingRowIndex(index);
-    setRowDraft({
-      nama: target.nama,
-      praktikum: target.praktikum,
-      latitude: target.latitude,
-      longitude: target.longitude,
-      radiusMeters: target.radiusMeters,
-      gracePeriodMinutes: target.gracePeriodMinutes,
-    });
-  };
-
-  const applyRowEdit = () => {
-    if (editingRowIndex === null) return;
-    setRows((prev) =>
-      prev.map((item, idx) => {
-        if (idx !== editingRowIndex) return item;
-        return evaluateBulkLabRow(
-          {
-            rowNumber: item.rowNumber,
-            nama: rowDraft.nama,
-            praktikum: rowDraft.praktikum,
-            latitude: rowDraft.latitude,
-            longitude: rowDraft.longitude,
-            radiusMeters: rowDraft.radiusMeters,
-            gracePeriodMinutes: rowDraft.gracePeriodMinutes,
-          },
-          existingNames,
-        );
-      }),
-    );
-    setEditingRowIndex(null);
-  };
-
-  const confirmBulkSave = async () => {
-    if (!rows.length || saving) return;
-    setSaving(true);
-    setBulkError("");
-    const result = await commitAcceptedLabs(rows);
-    setSaving(false);
-    if (!result.ok) {
-      setBulkError(result.message);
-      return;
-    }
-    setSummary(result.data);
-  };
+  const set = (key: string, value: string) => setForm(current => current && { ...current, values: { ...current.values, [key]: value } });
 
   return (
     <>
-      <ScrollView contentContainerStyle={surface.page}>
-        <ScreenHeading title="Kelola Laboratorium" />
-        <View style={styles.topActions}>
-          <Action
-            label="+ Tambah lab"
-            onPress={() => openSingle()}
-            disabled={saving}
-          />
-          <Action
-            label="Bulk import lab (CSV)"
-            variant="secondary"
-            onPress={() => {
-              setBulkError("");
-              setSummary(undefined);
-              setRows([]);
-              setBulkOpen(true);
-            }}
-            disabled={saving}
-          />
-        </View>
-
-        {error ? <Notice message={error} /> : null}
-
-        {!labs ? (
-          <ScreenState title="Memuat laboratorium..." loading />
-        ) : labs.length === 0 ? (
-          <ScreenState
-            title="Belum ada laboratorium"
-            description="Tambahkan data laboratorium secara satuan atau melalui bulk import CSV."
-          />
-        ) : (
-          labs.map((item) => (
-            <View key={item.id} style={[surface.panel, styles.card]}>
-              <Text style={type.title}>{item.nama}</Text>
-              {item.praktikum ? (
-                <Text style={type.body}>Praktikum: {item.praktikum}</Text>
-              ) : null}
-              <Text style={type.muted}>
-                Koordinat: {item.latitude ?? "-"}, {item.longitude ?? "-"}
-              </Text>
-              <Text style={type.muted}>
-                Radius:{" "}
-                {item.radiusMeters !== undefined
-                  ? `${item.radiusMeters} m`
-                  : "Belum diatur"}{" "}
-                · Grace period:{" "}
-                {item.gracePeriodMinutes !== undefined
-                  ? `${item.gracePeriodMinutes} menit`
-                  : "Belum diatur"}
-              </Text>
-              <View style={styles.cardActions}>
-                <Action
-                  label="Edit"
-                  variant="quiet"
-                  onPress={() => openSingle(item)}
-                  disabled={saving}
-                />
-                <Action
-                  label="Arsipkan"
-                  variant="danger"
-                  onPress={() => void archiveLab(item)}
-                  disabled={saving}
-                />
+      <ScrollView contentContainerStyle={[surface.page, surface.column]}>
+        <ScreenHeading title="Laboratorium">{selector}</ScreenHeading>
+        <Action label="Tambah satu lab" onPress={() => open()} />
+        <Action label="Impor lab dari CSV" variant="secondary" onPress={() => { setSuccess(''); setImporting(true); }} />
+        {success ? <Notice tone="success" message={success} /> : null}
+        {!labs.length ? <ScreenState title="Belum ada laboratorium" description="Tambahkan satu per satu atau lewat CSV." />
+          : labs.map(lab => {
+            const gaps = labGaps({ ...lab, praktikum: course });
+            return (
+              <View key={lab.id} style={[surface.panel, styles.card]}>
+                <Text style={type.title}>{lab.nama}</Text>
+                <Text style={type.muted}>
+                  Koordinat: {lab.latitude === undefined ? 'belum diisi' : `${lab.latitude}, ${lab.longitude}`}
+                </Text>
+                <Text style={type.muted}>
+                  Radius: {lab.radiusMeters ? `${lab.radiusMeters} m` : 'belum diisi'} · Toleransi:{' '}
+                  {lab.gracePeriodMinutes ? `${lab.gracePeriodMinutes} menit` : 'belum diisi'}
+                </Text>
+                <Stamp label={gaps.length ? 'Belum lengkap' : 'Siap dipakai'} tone={gaps.length ? 'warning' : 'success'} />
+                <View style={styles.actions}>
+                  <Action label="Ubah" variant="quiet" accessibilityLabel={'Ubah ' + lab.nama} onPress={() => open(lab)} />
+                  <Action label="Arsipkan" variant="danger" accessibilityLabel={'Arsipkan ' + lab.nama}
+                    onPress={() => { setError(''); setSuccess(''); setArchiving(lab); }} />
+                </View>
               </View>
-            </View>
-          ))
-        )}
+            );
+          })}
       </ScrollView>
 
-      {/* Single Lab Modal (SRS-002) */}
       {form ? (
-        <Sheet
-          visible
-          title={form.id ? "Edit Laboratorium" : "Tambah Laboratorium"}
-          onClose={() => {
-            if (!saving) setForm(undefined);
-          }}
-          footer={
-            <>
-              <Action
-                label="Batal"
-                variant="secondary"
-                disabled={saving}
-                onPress={() => setForm(undefined)}
-              />
-              <Action
-                label="Simpan"
-                busy={saving}
-                onPress={() => void saveSingle()}
-              />
-            </>
-          }
-        >
+        <Sheet visible title={form.id ? 'Ubah laboratorium' : 'Tambah laboratorium'}
+          onClose={() => { if (!busy) setForm(undefined); }}
+          footer={<>
+            <Action label="Batal" variant="secondary" disabled={busy} onPress={() => setForm(undefined)} />
+            <Action label="Simpan" busy={busy} onPress={() => void save()} />
+          </>}>
           <FieldGroup label="Nama laboratorium">
-            <Field
-              value={form.nama}
-              editable={!saving}
-              onChangeText={(nama) => setForm({ ...form, nama })}
-            />
+            <Field accessibilityLabel="Nama laboratorium" value={form.values.nama} editable={!busy}
+              onChangeText={value => set('nama', value)} />
           </FieldGroup>
-          <FieldGroup label="Praktikum terkait (opsional)">
-            <Field
-              value={form.praktikum}
-              editable={!saving}
-              onChangeText={(praktikum) => setForm({ ...form, praktikum })}
-            />
-          </FieldGroup>
-          <FieldGroup label="Latitude">
-            <Field
-              value={form.latitude}
-              editable={!saving}
-              keyboardType="numeric"
-              onChangeText={(latitude) => setForm({ ...form, latitude })}
-            />
-          </FieldGroup>
-          <FieldGroup label="Longitude">
-            <Field
-              value={form.longitude}
-              editable={!saving}
-              keyboardType="numeric"
-              onChangeText={(longitude) => setForm({ ...form, longitude })}
-            />
-          </FieldGroup>
-          <FieldGroup label="Radius presensi (meter)">
-            <Field
-              value={form.radiusMeters}
-              editable={!saving}
-              keyboardType="numeric"
-              onChangeText={(radiusMeters) =>
-                setForm({ ...form, radiusMeters })
-              }
-            />
-          </FieldGroup>
-          <FieldGroup label="Grace period (menit)">
-            <Field
-              value={form.gracePeriodMinutes}
-              editable={!saving}
-              keyboardType="numeric"
-              onChangeText={(gracePeriodMinutes) =>
-                setForm({ ...form, gracePeriodMinutes })
-              }
-            />
-          </FieldGroup>
-          {formError ? <Notice message={formError} /> : null}
-        </Sheet>
-      ) : null}
-
-      {/* Separate Bulk Lab Import Modal (SRS-003) */}
-      {bulkOpen ? (
-        <Sheet
-          visible
-          title="Bulk Import Laboratorium"
-          onClose={() => {
-            if (!saving) setBulkOpen(false);
-          }}
-          footer={
-            <>
-              <Action
-                label="Tutup"
-                variant="secondary"
-                disabled={saving}
-                onPress={() => setBulkOpen(false)}
-              />
-              {rows.length > 0 ? (
-                <Action
-                  label="Simpan baris diterima"
-                  busy={saving}
-                  onPress={() => void confirmBulkSave()}
-                />
-              ) : null}
-            </>
-          }
-        >
-          <View style={styles.topActions}>
-            <Action
-              label={
-                showTemplate
-                  ? "Sembunyikan template CSV"
-                  : "Lihat template CSV lab"
-              }
-              variant="quiet"
-              onPress={() => setShowTemplate((prev) => !prev)}
-            />
-            <Action
-              label="Isi contoh template"
-              variant="quiet"
-              onPress={() => {
-                setCsvInput(getLabCsvTemplate());
-                setShowTemplate(true);
-              }}
-            />
-          </View>
-
-          {showTemplate ? (
-            <View style={[surface.panel, styles.templateBox]}>
-              <Text style={type.label}>Template CSV Khusus Laboratorium</Text>
-              <Text style={type.muted}>
-                Kolom:
-                nama,praktikum,latitude,longitude,radiusMeters,gracePeriodMinutes
-              </Text>
-              <Text style={type.mono}>{getLabCsvTemplate()}</Text>
-            </View>
-          ) : null}
-
-          <FieldGroup label="Data CSV (baris pertama boleh header)">
-            <Field
-              multiline
-              value={csvInput}
-              editable={!saving}
-              onChangeText={setCsvInput}
-              placeholder="nama,praktikum,latitude,longitude,radiusMeters,gracePeriodMinutes"
-            />
-          </FieldGroup>
-
-          <Action
-            label="Proses & pratinjau baris"
-            variant="secondary"
-            disabled={saving}
-            onPress={parseCsvRows}
-          />
-
-          {bulkError ? <Notice message={bulkError} /> : null}
-
-          {summary ? (
-            <View style={[surface.panel, styles.card]}>
-              <Text style={type.title}>Ringkasan Import</Text>
-              <Text style={type.body}>
-                Total: {summary.total} · Berhasil: {summary.accepted} · Ditolak:{" "}
-                {summary.rejected} · Gagal: {summary.failed}
-              </Text>
-              {summary.reasons.map((reason, i) => (
-                <Text key={i} style={type.muted}>
-                  {reason}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-
-          {rows.map((row, idx) => (
-            <View
-              key={`${row.rowNumber}-${idx}`}
-              style={[surface.panel, styles.card]}
-            >
-              <View style={styles.rowHeader}>
-                <Text style={type.title}>
-                  Baris {row.rowNumber}: {row.nama || "(Tanpa nama)"}
-                </Text>
-                <Stamp label={row.status} />
-              </View>
-              <Text style={type.muted}>
-                {row.praktikum || "-"} · ({row.latitude || "-"},{" "}
-                {row.longitude || "-"}) · R:{row.radiusMeters || "-"} · G:
-                {row.gracePeriodMinutes || "-"}
-              </Text>
-              {row.errors.map((errMsg, errIdx) => (
-                <Text key={errIdx} style={[type.muted, styles.errText]}>
-                  • {errMsg}
-                </Text>
-              ))}
-              <View style={styles.cardActions}>
-                <Action
-                  label="Edit baris"
-                  variant="quiet"
-                  onPress={() => startEditRow(idx)}
-                  disabled={saving}
-                />
-                <Action
-                  label="Terima"
-                  variant="quiet"
-                  onPress={() => setRowDecision(idx, "ACCEPTED")}
-                  disabled={saving || row.errors.length > 0}
-                />
-                <Action
-                  label="Tolak"
-                  variant="danger"
-                  onPress={() => setRowDecision(idx, "REJECTED")}
-                  disabled={saving}
-                />
-              </View>
-            </View>
+          {form.id ? <Text style={type.muted}>Praktikum: {form.values.praktikum}</Text> : (
+            <Dropdown label="Praktikum" value={form.values.praktikum} disabled={busy}
+              options={data.courses.map(item => ({ id: item, label: item }))} onChange={value => set('praktikum', value)} />
+          )}
+          <Text style={type.muted}>
+            Koordinat (tetap): {LAB_COORDINATE.latitude}, {LAB_COORDINATE.longitude}
+          </Text>
+          {NUMBERS.map(field => (
+            <FieldGroup key={field.key} label={field.label} hint={field.hint}>
+              <Field accessibilityLabel={field.label} value={form.values[field.key]} editable={!busy} autoCapitalize="none"
+                keyboardType="numeric"
+                onChangeText={value => set(field.key, value)} />
+            </FieldGroup>
           ))}
-
-          {editingRowIndex !== null ? (
-            <View style={[surface.panel, styles.card]}>
-              <Text style={type.title}>
-                Ubah Baris #{rows[editingRowIndex]?.rowNumber}
-              </Text>
-              <FieldGroup label="Nama">
-                <Field
-                  value={rowDraft.nama}
-                  onChangeText={(nama) => setRowDraft({ ...rowDraft, nama })}
-                />
-              </FieldGroup>
-              <FieldGroup label="Praktikum">
-                <Field
-                  value={rowDraft.praktikum}
-                  onChangeText={(praktikum) =>
-                    setRowDraft({ ...rowDraft, praktikum })
-                  }
-                />
-              </FieldGroup>
-              <FieldGroup label="Latitude">
-                <Field
-                  value={rowDraft.latitude}
-                  keyboardType="numeric"
-                  onChangeText={(latitude) =>
-                    setRowDraft({ ...rowDraft, latitude })
-                  }
-                />
-              </FieldGroup>
-              <FieldGroup label="Longitude">
-                <Field
-                  value={rowDraft.longitude}
-                  keyboardType="numeric"
-                  onChangeText={(longitude) =>
-                    setRowDraft({ ...rowDraft, longitude })
-                  }
-                />
-              </FieldGroup>
-              <FieldGroup label="Radius (m)">
-                <Field
-                  value={rowDraft.radiusMeters}
-                  keyboardType="numeric"
-                  onChangeText={(radiusMeters) =>
-                    setRowDraft({ ...rowDraft, radiusMeters })
-                  }
-                />
-              </FieldGroup>
-              <FieldGroup label="Grace period (menit)">
-                <Field
-                  value={rowDraft.gracePeriodMinutes}
-                  keyboardType="numeric"
-                  onChangeText={(gracePeriodMinutes) =>
-                    setRowDraft({ ...rowDraft, gracePeriodMinutes })
-                  }
-                />
-              </FieldGroup>
-              <View style={styles.cardActions}>
-                <Action
-                  label="Batal edit"
-                  variant="secondary"
-                  onPress={() => setEditingRowIndex(null)}
-                />
-                <Action label="Terapkan ke baris" onPress={applyRowEdit} />
-              </View>
-            </View>
-          ) : null}
+          {error ? <Notice message={error} /> : null}
         </Sheet>
       ) : null}
+
+      {importing ? (
+        <BulkImportSheet<LabData>
+          title="Impor laboratorium"
+          columns={LAB_COLUMNS}
+          template={{ name: 'template-lab.csv', content: labTemplate(course) }}
+          evaluate={evaluate}
+          commit={commitLabs}
+          describeRow={draft => draft.values.nama || '(tanpa nama)'}
+          onClose={() => setImporting(false)}
+        />
+      ) : null}
+
+      <ConfirmSheet visible={Boolean(archiving)} destructive pending={busy} error={error}
+        title="Arsipkan laboratorium?"
+        message={`${archiving?.nama ?? ''} tidak dapat dipakai untuk kelas atau sesi baru. Riwayat tetap tersimpan.`}
+        confirmLabel="Arsipkan"
+        onCancel={() => { setArchiving(undefined); setError(''); }}
+        onConfirm={() => void archive()} />
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  topActions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: space.sm,
-    marginBottom: space.md,
-  },
-  card: { padding: space.inset, gap: space.xs, marginBottom: space.sm },
-  cardActions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: space.xs,
-    marginTop: space.xs,
-  },
-  templateBox: { padding: space.md, gap: space.xs, marginVertical: space.xs },
-  rowHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: space.xs,
-  },
-  errText: { color: color.cobalt },
+  card: { padding: space.md, gap: space.xs },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
 });

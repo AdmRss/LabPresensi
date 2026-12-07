@@ -13,8 +13,10 @@ export function todayWib(now = new Date()): Date {
 
 export const scheduledTime = (date: string, clock: string) => Date.parse(date + 'T' + clock + ':00+07:00');
 
-export function effectiveSessionStatus(session: Sesi, now = Date.now()): Sesi['status'] {
-  if (session.status === 'DITUTUP' || !session.startAt || !session.endAt) return session.status;
-  if (now >= session.endAt.toMillis()) return 'DITUTUP';
-  return now >= session.startAt.toMillis() ? 'DIBUKA' : 'BELUM_DIBUKA';
-}
+// Jam rencana tidak pernah membuka atau menutup sesi. Jam tersebut hanya membatasi
+// pengajuan izin, edit jadwal, dan pengelompokan tampilan.
+export const plannedStartPassed = (session: Sesi, now = Date.now()) => !!session.startAt && now >= session.startAt.toMillis();
+
+export const plannedEnd = (session: Sesi) => session.endAt?.toMillis() ?? scheduledTime(session.tanggal, session.jamSelesai);
+
+export const lapsed = (session: Sesi, now = Date.now()) => session.status === 'BELUM_DIBUKA' && plannedEnd(session) <= now;

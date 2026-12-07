@@ -10,9 +10,13 @@ import type { Timestamp } from 'firebase/firestore';
 // ENUMS / STATUS
 // ------------------------------------------------------------
 
-export type Role = "ASISTEN LAB" | "ASISTEN" | "PRAKTIKAN" | "ADMIN";
+// aslab: Asisten Laboratorium (administrasi dalam lingkupnya). asprak: Asisten Praktikum (operasional kelas).
+export type Role = "aslab" | "asprak" | "praktikan";
 
-export type SessionStatus = "BELUM_DIBUKA" | "DIBUKA" | "DITUTUP";
+export const ACADEMIC_CLASSES = ["A", "B", "C", "D", "E"] as const;
+export type KelasAkademik = (typeof ACADEMIC_CLASSES)[number];
+
+export type SessionStatus = "BELUM_DIBUKA" | "DIBUKA" | "DITUTUP" | "DIBATALKAN";
 
 export type IzinStatus = "MENUNGGU" | "DITERIMA" | "DITOLAK";
 
@@ -28,11 +32,13 @@ export type AppUser = {
   role: Role;
   nim: string | null;
   createdAt: string;
+  // Kelas akademik ditetapkan Aslab, terpisah dari kelas praktikum yang diikuti.
+  kelasAkademik?: KelasAkademik | null;
 };
 
 // Collection: kelas/{kelasId}
 export type Kelas = {
-  katalogId?: string;
+  lokasiId?: string;
   archived?: boolean;
   id: string;
   nama: string;
@@ -62,14 +68,17 @@ export type Sesi = {
   status: SessionStatus;
   openedAt: string | null;
   closedAt: string | null;
-  actualOpenedAt?: string | null;
-  actualClosedAt?: string | null;
+  actualOpenedAt?: Timestamp | string | null;
+  actualClosedAt?: Timestamp | string | null;
   createdAt: string;
 };
 
 // Collection: presensi/{sesiId}_{praktikanUid}
 export type Presensi = {
   recordedAt?: Timestamp;
+  praktikum?: string;
+  tanggal?: string;
+  statusKeterlambatan?: "TEPAT_WAKTU" | "TERLAMBAT";
   id: string;
   sesiId: string;
   kelasId: string;
@@ -96,11 +105,22 @@ export type Izin = {
   nim: string;
   sesiLabel: string;
   alasan: string;
-  kategoriAI: string | null;
   status: IzinStatus;
+  // Diisi backend jika denda sudah dibayar padahal izin diterima.
+  perluTinjauanBayar?: boolean;
   diputuskanOleh: string | null;
   waktuKeputusan: string | null;
   createdAt: string;
+};
+
+// Collection: analisisIzin/{izinId}, ditulis backend dan hanya dibaca Asprak yang ditugaskan.
+export type AnalisisIzin = {
+  izinId: string;
+  status: "selesai" | "tidak-tersedia";
+  penyedia: "lokal" | "gemini";
+  kategori: string | null;
+  sentimen: "positif" | "netral" | "negatif" | null;
+  keterangan: string;
 };
 
 // Standard operation result

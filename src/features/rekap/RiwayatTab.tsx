@@ -5,6 +5,7 @@ import { color, space, surface, type } from '@/constants/design';
 import { useAuth } from '@/features/auth/AuthContext';
 import { mapFirebaseError } from '@/utils/firebaseError';
 import { attendanceTime, subscribeHistory, type HistoryRow } from './rekapService';
+import { statusTone } from './status';
 
 export function RiwayatTab() {
   const { user } = useAuth();
@@ -19,9 +20,9 @@ export function RiwayatTab() {
     renderItem={({ item }) => <View style={styles.row}>
       <View style={styles.record}>
         <Text style={type.title}>{item.label}</Text>
-        <Text style={type.mono}>{item.date} · {attendanceTime(item.time)}</Text>
+        <Text style={type.mono}>{item.date}{item.time ? ' · ' + attendanceTime(item.time) : ''}</Text>
       </View>
-      <Stamp label="Hadir" tone="success" />
+      <Stamp label={item.status} tone={statusTone(item.status)} />
     </View>} />;
 }
 

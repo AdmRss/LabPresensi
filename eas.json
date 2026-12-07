@@ -9,16 +9,33 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      }
+      },
+      "environment": "development"
     },
     "preview": {
       "distribution": "internal",
+      "environment": "preview",
+      "developmentClient": false,
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
       "autoIncrement": true
+    },
+    "demo-lan": {
+      "distribution": "internal",
+      "environment": "development",
+      "developmentClient": false,
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_USE_LOCAL_EMULATORS": "1",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "demo-labpresensi",
+        "EXPO_PUBLIC_EMULATOR_HOST": "10.137.144.19",
+        "EXPO_PUBLIC_ENABLE_NOTIFICATIONS": "0"
+      }
     }
   },
   "submit": {

@@ -4,7 +4,8 @@ import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { Action, Notice, ScreenHeading, ScreenState, Segments, Stamp } from '@/components/Interface';
 import { space, surface, type } from '@/constants/design';
 import { useAuth } from '@/features/auth/AuthContext';
-import { getCheckoutUrl, subscribePayments, type PaymentRow } from './paymentService';
+import { mapCallableError } from '@/utils/firebaseError';
+import { checkPaymentStatus, getCheckoutUrl, subscribePayments, type PaymentRow } from './paymentService';
 
 type Props = { bills: string; payments: string; initialBillId?: string };
 const money = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
@@ -14,7 +15,7 @@ const sections = [{ key: 'bills', label: 'Tagihan' }, { key: 'payments', label: 
 export function PaymentScreen(props: Props) {
   const { user, loading } = useAuth();
   if (loading) return <ScreenState loading title="Memuat akun…" />;
-  if (user?.role !== 'PRAKTIKAN') return <ScreenState title="Tagihan hanya tersedia untuk praktikan." />;
+  if (user?.role !== 'praktikan') return <ScreenState title="Tagihan hanya tersedia untuk praktikan." />;
   return <PaymentList key={JSON.stringify([user.uid, props.initialBillId])} {...props} uid={user.uid} />;
 }
 
@@ -59,6 +60,20 @@ function PaymentList({ bills, payments, initialBillId, uid }: Props & { uid: str
       if (mounted.current) setBusy(false);
     }
   }
+  async function refresh(id: string) {
+    if (checkingOut.current) return;
+    checkingOut.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await checkPaymentStatus(id);
+    } catch (cause) {
+      if (mounted.current) setError(mapCallableError(cause));
+    } finally {
+      checkingOut.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
   const loaded = result?.path === path ? result : undefined;
   const readError = errorPath === path;
   const rows = detail ? loaded?.rows.filter(row => row.billId === detail) : loaded?.rows;
@@ -79,16 +94,19 @@ function PaymentList({ bills, payments, initialBillId, uid }: Props & { uid: str
       <Text style={type.heading}>{money.format(item.amount)}</Text>
       <Text style={type.muted}>Tagihan · {date.format(item.billed)} WIB</Text>
       {history ? <Text style={type.body}>Transaksi · {date.format(item.created)} WIB</Text> : null}
-      <Stamp label={item.status === 'success' ? 'Lunas' : item.status === 'failed' ? 'Pembayaran gagal' : 'Menunggu pembayaran'}
+      <Stamp label={item.status === 'waived' ? (history ? 'Checkout dibatalkan karena izin' : 'Denda dibebaskan') : item.status === 'success' ? 'Lunas' : item.status === 'failed' ? 'Pembayaran gagal' : 'Menunggu pembayaran'}
         tone={item.status === 'success' ? 'success' : item.status === 'failed' ? 'danger' : 'warning'} />
+      {item.reviewRequired ? <Notice message="Izin disetujui setelah pembayaran. Selisih menunggu peninjauan manual." tone="info" /> : null}
       {detail ? <>
         <Text selectable style={type.body}>Referensi presensi · {item.attendance}</Text>
-        {item.recorded != null ? <Text style={type.body}>Hadir · {date.format(item.recorded)} WIB</Text> : null}
+        {item.recorded != null ? <Text style={type.body}>Presensi tercatat · {date.format(item.recorded)} WIB</Text> : null}
         {item.lateMs != null ? <Text style={type.body}>Melewati batas toleransi · {Math.ceil(item.lateMs / 60_000)} menit</Text> : null}
-        {mockOrder?.billId === item.id && item.status !== 'success' ?
+        {mockOrder?.billId === item.id && (item.status === 'pending' || item.status === 'failed') ?
           <Text selectable style={type.body}>Order simulasi · {mockOrder.orderId}</Text> : null}
-        {item.status !== 'success' ? <Action label="Bayar melalui Midtrans Sandbox" busy={busy}
-          disabled={loaded?.cached} onPress={() => void pay(item.id)} /> : null}
+        {(item.status === 'pending' || item.status === 'failed') ? <>
+          <Action label="Bayar melalui Duitku Sandbox" busy={busy} disabled={loaded?.cached} onPress={() => void pay(item.id)} />
+          <Action variant="secondary" label="Cek status pembayaran" disabled={busy || loaded?.cached} onPress={() => void refresh(item.id)} />
+        </> : null}
       </> : <Action variant="secondary" label="Lihat rincian tagihan" onPress={() => { setSection('bills'); setDetail(item.billId); }} />}
     </View>} />;
 }

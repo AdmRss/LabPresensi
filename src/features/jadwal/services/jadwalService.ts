@@ -1,35 +1,19 @@
 import {
   collection,
-  doc,
-  serverTimestamp,
   getDocs,
-  getDocFromServer,
   onSnapshot,
   query,
-  runTransaction,
   where,
   type DocumentData,
   type Unsubscribe,
 } from 'firebase/firestore';
 
-import { confirmedDuplicate, ownSessionQuery } from './submission';
-import { effectiveSessionStatus } from '@/features/kelola/sessionClock';
-import { getCurrentLocation } from '@/features/attendance/services/locationService';
-import { validateLocationSample } from '@/features/attendance/utils/locationValidation';
-import { calculateDistanceMeters, validateCoordinates } from '@/features/attendance/utils/distance';
-import { getEffectiveAttendanceRadius, GPS_ACCURACY_THRESHOLD_METERS } from '@/features/attendance/utils/geofence';
-import { auth, db } from '@/lib/firebase';
+import { ownSessionQuery } from './submission';
+import { mapCallableError } from '@/utils/firebaseError';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import type { LocationSample } from '@/features/attendance/services/locationService';
+import { app, auth, db } from '@/lib/firebase';
 import type { AppUser, Kelas, Presensi, Result, Sesi } from '@/types';
-
-const SESSION_QUERY_BATCH_SIZE = 30;
-
-function chunks<T>(items: T[], size: number): T[][] {
-  const result: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    result.push(items.slice(index, index + size));
-  }
-  return result;
-}
 
 function readSessions(data: DocumentData[]): Sesi[] {
   return data.map((item) => item as Sesi);
@@ -43,7 +27,7 @@ export function sortSessions(sessions: Sesi[]): Sesi[] {
 
 /**
  * Subscribes to the student's classes and replaces session listeners whenever
- * the class membership changes. Each batch snapshot is replaced as a whole so
+ * the class membership changes. Each class snapshot is replaced as a whole so
  * deleted sessions cannot remain in local state.
  */
 export function subscribeToStudentSessions(
@@ -79,22 +63,16 @@ export function subscribeToStudentSessions(
 
       if (classIds.length === 0) return;
 
-      const sessionsByBatch = new Map<number, Sesi[]>();
-      const batches = chunks(classIds, SESSION_QUERY_BATCH_SIZE);
-      const completedBatchIndexes = new Set<number>();
-
-      batches.forEach((batch, batchIndex) => {
+      // Satu listener per kelas: Rules memeriksa keanggotaan untuk tiap kelas yang diminta.
+      const sessionsByClass = new Map<string, Sesi[]>();
+      classIds.forEach(kelasId => {
         const unsubscribe = onSnapshot(
-          query(collection(db, 'sesi'), where('kelasId', 'in', batch)),
+          query(collection(db, 'sesi'), where('kelasId', '==', kelasId)),
           (sessionSnapshot) => {
             if (currentGeneration !== generation) return;
-            sessionsByBatch.set(batchIndex, readSessions(sessionSnapshot.docs.map(item => ({ ...item.data(), id: item.id }))).filter(row => !row.archived));
-            const sessions = sortSessions(
-              [...sessionsByBatch.values()].flatMap((batchSessions) => batchSessions),
-            );
-            onSessions(sessions);
-            completedBatchIndexes.add(batchIndex);
-            if (completedBatchIndexes.size === batches.length) onLoadingChange(false);
+            sessionsByClass.set(kelasId, readSessions(sessionSnapshot.docs.map(item => ({ ...item.data(), id: item.id }))).filter(row => !row.archived));
+            onSessions(sortSessions([...sessionsByClass.values()].flat()));
+            if (sessionsByClass.size === classIds.length) onLoadingChange(false);
           },
           error => { if (currentGeneration === generation) onError(error); },
         );
@@ -111,101 +89,17 @@ export function subscribeToStudentSessions(
   };
 }
 
-export async function createPresensi(
-  sesi: Sesi,
-  user: AppUser,
-): Promise<Result<Presensi>> {
-  if (auth.currentUser?.uid !== user.uid || user.role !== 'PRAKTIKAN') {
-    return { ok: false, code: 'INVALID_USER', message: 'Presensi hanya dapat dilakukan oleh praktikan yang login.' };
+export async function createPresensi(sesiId: string, user: AppUser, sample: LocationSample): Promise<Result<{ distanceMeters: number }>> {
+  if (auth.currentUser?.uid !== user.uid || user.role !== 'praktikan') {
+    return { ok: false, code: 'INVALID_USER', message: 'Masuk sebagai praktikan untuk presensi.' };
   }
+  const submit = httpsCallable<{ sesiId: string; sample: LocationSample }, { distanceMeters: number }>(
+    getFunctions(app, 'us-central1'), 'submitAttendance');
   try {
-    const latestSessionSnapshot = await getDocFromServer(doc(db, 'sesi', sesi.id));
-    if (!latestSessionSnapshot.exists()) {
-      return { ok: false, code: 'SESSION_NOT_FOUND', message: 'Sesi praktikum tidak ditemukan.' };
-    }
-    const latestSession = { ...latestSessionSnapshot.data(), id: latestSessionSnapshot.id } as Sesi;
-    if (latestSession.archived || effectiveSessionStatus(latestSession) !== 'DIBUKA') {
-      return { ok: false, code: 'SESSION_NOT_OPEN', message: 'Presensi hanya tersedia saat sesi dibuka.' };
-    }
-    const kelasSnapshot = await getDocFromServer(doc(db, 'kelas', latestSession.kelasId));
-    const kelas = kelasSnapshot.data() as Kelas | undefined;
-    if (!kelas || kelas.archived || !kelas.pesertaUids?.includes(user.uid)) {
-      return { ok: false, code: 'NOT_MEMBER', message: 'Anda tidak terdaftar pada kelas sesi ini.' };
-    }
-
-    const locationId = latestSession.lokasiId;
-    if (!locationId) {
-      return { ok: false, code: 'LAB_LOCATION_MISSING', message: 'Koordinat laboratorium resmi belum tersedia.' };
-    }
-    const labSnapshot = await getDocFromServer(doc(db, 'lokasiPraktikum', locationId));
-    const lab = labSnapshot.data() as
-      | { archived?: boolean; latitude?: number; longitude?: number; radiusMeters?: number }
-      | undefined;
-    if (!labSnapshot.exists() || !lab || lab.archived ||
-        !Number.isFinite(lab.latitude) || !Number.isFinite(lab.longitude)) {
-      return { ok: false, code: 'LAB_LOCATION_MISSING', message: 'Koordinat laboratorium resmi tidak valid.' };
-    }
-
-    const sample = await getCurrentLocation();
-    const locationValidation = validateLocationSample(sample, {
-      maxAccuracyMeters: GPS_ACCURACY_THRESHOLD_METERS,
-      maxAgeMs: 60_000,
-    });
-    if (!locationValidation.valid) {
-      return { ok: false, code: 'LOCATION_INVALID', message: locationValidation.reason ?? 'Lokasi perangkat belum valid.' };
-    }
-
-    const labLatitude = lab.latitude as number;
-    const labLongitude = lab.longitude as number;
-    validateCoordinates({ latitude: labLatitude, longitude: labLongitude });
-    const effectiveRadius = getEffectiveAttendanceRadius(lab.radiusMeters);
-    const distanceMeters = calculateDistanceMeters(
-      { latitude: sample.latitude, longitude: sample.longitude },
-      { latitude: labLatitude, longitude: labLongitude },
-    );
-    if (distanceMeters > effectiveRadius) {
-      return {
-        ok: false,
-        code: 'OUTSIDE_RADIUS',
-        message: `Anda berada ${Math.round(distanceMeters)} m dari laboratorium. Radius maksimal ${Math.round(effectiveRadius)} m.`,
-      };
-    }
-
-    const presensiId = `${latestSession.id}_${user.uid}`;
-    const presensiRef = doc(db, 'presensi', presensiId);
-    const data: Presensi = {
-      id: presensiId,
-      sesiId: latestSession.id,
-      kelasId: latestSession.kelasId,
-      asistenId: latestSession.asistenId,
-      praktikanUid: user.uid,
-      nama: user.nama,
-      nim: user.nim ?? '',
-      timestamp: new Date().toISOString(),
-      latitude: sample.latitude,
-      longitude: sample.longitude,
-      accuracyMeters: sample.accuracyMeters,
-      distanceMeters,
-      effectiveRadiusMeters: effectiveRadius,
-    };
-    await runTransaction(db, async transaction => {
-      const liveSession = await transaction.get(doc(db, 'sesi', latestSession.id));
-      const live = liveSession.data() as Sesi | undefined;
-      if (!live || live.archived || effectiveSessionStatus(live) !== 'DIBUKA') {
-        throw new Error('SESSION_CLOSED_DURING_ATTENDANCE');
-      }
-      // Firestore Rules allow only creation at this ID and reject duplicate writes.
-      transaction.set(presensiRef, { ...data, recordedAt: serverTimestamp() });
-    });
-    return { ok: true, data };
+    return { ok: true, data: (await submit({ sesiId, sample })).data };
   } catch (error) {
-    if ((error as Error).message === 'SESSION_CLOSED_DURING_ATTENDANCE') {
-      return { ok: false, code: 'SESSION_NOT_OPEN', message: 'Sesi ditutup saat presensi sedang divalidasi.' };
-    }
-    if (await confirmedDuplicate(error, 'presensi', `${sesi.id}_${user.uid}`)) {
-      return { ok: false, code: 'ALREADY_CHECKED_IN', message: 'Anda sudah melakukan presensi pada sesi ini.' };
-    }
-    throw error;
+    const code = (error as { code?: string }).code ?? 'ATTENDANCE_FAILED';
+    return { ok: false, code, message: mapCallableError(error) };
   }
 }
 

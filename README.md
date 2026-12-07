@@ -10,46 +10,43 @@ Built with **React Native, Expo, TypeScript, and Firebase**.
 
 ## So, what's this all about?
 
-LabPresensi is an app designed to make life a little easier for Informatics practicum assistants and students.
+LabPresensi is an app designed to make life a little easier for Informatics laboratory assistants, practicum assistants, and students.
 
 The idea is pretty simple. Managing practicum sessions shouldn't mean jumping between spreadsheets, chat groups, and manually checking who's present and who's not.
 
 So, why not have everything in one place?
 
-With LabPresensi, assistants can manage their classes, create and schedule sessions, handle attendance, review session recaps, and respond to student leave requests.
-
-Students get their own workspace too. They can check upcoming practicum sessions, mark their attendance when a session is open, submit leave requests, and keep track of their attendance history.
-
-There's also an admin workspace for managing practicum catalogs, classes, student information, and laboratory data.
+There are exactly three roles: **Aslab** (laboratory assistant), **Asprak** (practicum assistant), and **Praktikan** (student). Each gets its own workspace.
 
 **The goal?** Spend less time managing attendance and more time actually getting things done.
 
 ## What can it do?
 
-### For Practicum Assistants
-- **Class Management** — Manage assigned classes and their participants.
-- **Session Management** — Create, schedule, open, and close practicum sessions.
-- **Attendance Recaps** — Keep track of who's present, who's on leave, and who's missing.
-- **Leave Reviews** — Review student requests and decide whether to approve or reject them.
+### For Aslab
+- **Practicum Offerings and Classes** — Open an offering for an assigned course and manage its classes.
+- **Labs** — Maintain location, radius, and lateness tolerance.
+- **Enrollment** — Add students one by one, select them from registered accounts, or import a CSV with row-by-row review.
+- **Asprak Assignment and Transfers** — Assign existing Asprak accounts and move students or assignments between classes.
+- **Dashboard** — Follow practicum activity and fine income for the courses under their responsibility.
+
+### For Asprak
+- **Session Management** — Create, schedule, open, and close practicum sessions for assigned classes.
+- **Realtime Monitoring and Recaps** — See who is on time, late, on approved leave, or not yet recorded.
+- **Leave Reviews** — Read the reason and the analysis result, then approve or reject.
 
 ### For Students
+- **Self-registration** — Sign up with name, NIM, email, and password. Access to a practicum starts when an Aslab enrolls the account.
 - **Practicum Schedule** — See upcoming sessions and their details.
-- **Attendance Check-in** — Submit attendance during eligible sessions.
-- **Attendance History** — Look back at previously recorded attendance.
-- **Leave Requests** — Submit an explanation when unable to attend and track its review status.
-
-### For Admins
-- Manage practicum and class catalogs.
-- Maintain student information and class rosters.
-- Manage laboratory location data.
+- **Attendance Check-in** — Submit attendance from inside the lab radius while a session is open.
+- **Leave Requests and Fines** — Submit a reason, track its review, and pay lateness fines through Duitku Sandbox.
 
 ### Behind the Scenes
 - **Firebase Authentication** for account access.
 - **Cloud Firestore** for data storage and realtime updates.
-- **Role-based access** for Admins, Assistants, and Students.
-- **Duplicate attendance protection** to prevent repeated submissions.
-- **Session schedule validation** to help avoid conflicting sessions.
-- **AI-assisted leave classification** when the classification service is configured. The assistant always makes the final decision.
+- **Cloud Functions** for attendance, distribution, payments, notifications, and leave analysis.
+- **Role-based access** enforced in the app, the backend, and Security Rules.
+- **Maps** with lab markers and the current and next activity of each lab.
+- **AI-assisted leave analysis** as a hint only. The Asprak always makes the final decision.
 
 ## Built with
 
@@ -61,6 +58,8 @@ There's also an admin workspace for managing practicum catalogs, classes, studen
 | Firebase Authentication | User authentication |
 | Cloud Firestore | Database and realtime synchronization |
 | Firestore Security Rules | Data access control |
+| Cloud Functions | Server-side business rules |
+| Duitku Sandbox | Test payments for lateness fines |
 
 ## Getting started
 
@@ -97,13 +96,15 @@ Follow the terminal instructions to open the application using a supported devel
 
 For native features, use an appropriate Android development build when required.
 
+To run everything against the local Firebase emulators with demo data, follow the [local guide](docs/duitku-sandbox-windows.md) (in Indonesian).
+
 ## Project status
 
 **Active development — University Software Development Project**
 
 LabPresensi is being developed as part of a university software development practicum project.
 
-Core session, attendance, leave, and recap workflows have been implemented and tested using local Firebase emulators. Additional device-level verification and integration work may still be required.
+Sprint 1–4 workflows are tested against local Firebase emulators. See the [final review](docs/LABPRESENSI_FINAL_REVIEW.md) (in Indonesian) for what has and has not been verified.
 
 ## Why LabPresensi?
 

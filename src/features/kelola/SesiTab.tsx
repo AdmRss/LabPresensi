@@ -10,16 +10,19 @@ import { color, space, surface, type } from '@/constants/design';
 import type { Kelas, Sesi } from '@/types';
 import { dateKey, formatMinutes, parseDate, pickerMinutes, pickerTime, timeMinutes } from './schedule';
 import { SchedulePicker } from './SchedulePicker';
-import { closeSesi, createSesi, markAssistantPresent, openSesi, subscribeSesiList, updateSesi } from './sesiService';
+import { cancelSesi, closeSesi, createSesi, markAssistantPresent, openSesi, subscribeSesiList, updateSesi } from './sesiService';
 
-import { subscribeCatalog, type KatalogKelas, type LokasiPraktikum } from './kelolaService';
-import { effectiveSessionStatus, scheduledTime, todayWib } from './sessionClock';
+import { SessionRecap } from '@/features/rekap/RekapTab';
+import { subscribeLocations, type LokasiPraktikum } from './kelolaService';
+import { lapsed, plannedStartPassed, scheduledTime, todayWib } from './sessionClock';
 import { sessionSections } from './sessionPresentation';
 import { useScheduleClock } from './useScheduleClock';
 
 const SESSION_ACTIONS = {
-  open: { label: 'Buka sesi', title: 'Buka sesi?', run: openSesi },
-  close: { label: 'Tutup sesi', title: 'Tutup sesi?', run: closeSesi },
+  open: { label: 'Buka sesi', title: 'Buka sesi?', run: openSesi, destructive: false, note: '' },
+  close: { label: 'Tutup sesi', title: 'Tutup sesi?', run: closeSesi, destructive: false, note: '' },
+  cancel: { label: 'Batalkan sesi', title: 'Batalkan sesi?', run: cancelSesi, destructive: true,
+    note: ' Sesi yang dibatalkan tidak dapat dibuka lagi. Riwayat dan pengajuan izin tetap tersimpan, dan peserta melihat status Dibatalkan.' },
 } as const;
 
 const dateLabel = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long' });
@@ -45,13 +48,15 @@ export function SesiTab({ asistenId, kelasList, notificationSessionId }: SesiTab
   const [selectedKelasId, setSelectedKelasId] = useState('');
   const [lokasiId, setLokasiId] = useState('');
   const [locations, setLocations] = useState<LokasiPraktikum[]>([]);
-  const [catalog, setCatalog] = useState<KatalogKelas[]>([]);
+  const [monitorId, setMonitorId] = useState('');
+  const monitored = sesiList.find(row => row.id === monitorId);
   const [attendance, setAttendance] = useState<string[]>([]);
   const [marking, setMarking] = useState('');
   const now = useScheduleClock();
-  const availableClasses = kelasList.filter(row => catalog.some(option => option.id === row.katalogId));
-  useEffect(() => subscribeCatalog('lokasiPraktikum', setLocations, setError), []);
-  useEffect(() => subscribeCatalog('katalogKelas', setCatalog, setError), []);
+  useEffect(() => subscribeLocations(setLocations, setError), []);
+  // Lab sesi harus berada pada mata kuliah kelas yang dipilih.
+  const selectedCourse = editingSesi?.praktikum ?? kelasList.find(row => row.id === selectedKelasId)?.praktikum;
+  const courseLocations = locations.filter(row => row.praktikum === selectedCourse);
   const [date, setDate] = useState<Date | null>(null);
   const [start, setStart] = useState<number | null>(null);
   const [end, setEnd] = useState<number | null>(null);
@@ -75,8 +80,8 @@ export function SesiTab({ asistenId, kelasList, notificationSessionId }: SesiTab
 
   const openForm = (session: Sesi | null) => {
     setEditingSesi(session);
-    setSelectedKelasId(session?.kelasId ?? availableClasses[0]?.id ?? '');
-    setLokasiId(session?.lokasiId ?? '');
+    setSelectedKelasId(session?.kelasId ?? kelasList[0]?.id ?? '');
+    setLokasiId(session?.lokasiId ?? kelasList[0]?.lokasiId ?? '');
     setDate(session ? parseDate(session.tanggal) : null);
     setStart(session ? timeMinutes(session.jamMulai) : null);
     setEnd(session ? timeMinutes(session.jamSelesai) : null);
@@ -169,13 +174,14 @@ export function SesiTab({ asistenId, kelasList, notificationSessionId }: SesiTab
       <SectionList
         contentContainerStyle={[surface.page, surface.groupedList]}
         sections={sessionSections(loading ? [] : sesiList.filter(session => !session.archived && (!focusedId || session.id === focusedId)
-          && (effectiveSessionStatus(session, now) === 'DIBUKA' || kelasList.some(kelas => kelas.id === session.kelasId))), now)}
+          && (session.status === 'DIBUKA' || kelasList.some(kelas => kelas.id === session.kelasId))), now)}
         stickySectionHeadersEnabled={false}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={(
           <View style={styles.header}>
             <ScreenHeading title="Sesi praktikum">
-              <Action label="+ Tambah sesi" style={styles.start} disabled={!asistenId} tactile onPress={() => openForm(null)} />
+              <Action label="+ Tambah sesi" style={styles.start} disabled={!asistenId || !kelasList.length} tactile onPress={() => openForm(null)} />
+              {kelasList.length ? null : <Text style={type.muted}>Sesi dapat dibuat setelah Asisten Lab menugaskan kelas.</Text>}
             </ScreenHeading>
             {focusedId ? <Action label="Lihat semua sesi" onPress={() => setFocusedId(undefined)} /> : null}
             {error ? <Notice message={error} /> : null}
@@ -183,14 +189,14 @@ export function SesiTab({ asistenId, kelasList, notificationSessionId }: SesiTab
         )}
         renderSectionHeader={({ section }) => <Text accessibilityRole="header" style={[type.heading, surface.groupTitle]}>{section.title}</Text>}
         ListEmptyComponent={!asistenId
-          ? <ScreenState title="Akses asisten diperlukan" tone="danger" />
+          ? <ScreenState title="Akses Asprak diperlukan" tone="danger" />
           : loading
             ? <ScreenState title="Memuat sesi…" loading />
             : error
               ? <ScreenState title="Daftar sesi tidak tersedia" tone="danger" />
               : <ScreenState title="Belum ada sesi" description="Tambahkan sesi untuk menentukan jadwal, lokasi, dan waktu presensi." />}
         renderItem={({ item }) => {
-          const status = effectiveSessionStatus(item, now);
+          const status = item.status;
           return (
           <View style={[surface.panel, surface.groupItem, styles.session, status === 'DIBUKA' && styles.openSession]}>
             <View style={styles.sessionBody}>
@@ -201,17 +207,21 @@ export function SesiTab({ asistenId, kelasList, notificationSessionId }: SesiTab
               <Text style={type.muted}>{item.kelasNama} · {item.lab}</Text>
               <Text style={[type.mono, styles.sessionTime]}>{item.tanggal} · {item.jamMulai}–{item.jamSelesai}</Text>
             </View>
-            {status !== 'DITUTUP' ? <View style={[styles.actions, styles.sessionActions]}>
+            {status === 'BELUM_DIBUKA' || status === 'DIBUKA' ? <View style={[styles.actions, styles.sessionActions]}>
               {status === 'BELUM_DIBUKA' ? <>
-                {!item.startAt ? <Action label="Buka sesi" style={styles.grow} onPress={() => requestAction(item, 'open')} /> : null}
-                <Action label="Edit sesi" variant="secondary" style={styles.grow} onPress={() => openForm(item)} />
+                <Action label="Buka sesi" style={styles.grow} onPress={() => requestAction(item, 'open')} />
+                {!plannedStartPassed(item, now) ? <Action label="Edit sesi" variant="secondary" style={styles.grow} onPress={() => openForm(item)} /> : null}
+                {!lapsed(item, now) ? <Action label="Batalkan sesi" variant="quiet" style={styles.grow} onPress={() => requestAction(item, 'cancel')} /> : null}
               </> : null}
               {status === 'DIBUKA' ? <>
-                <Action label="Tutup sesi" variant="secondary" style={styles.grow} onPress={() => requestAction(item, 'close')} />
-                <Action label={attendance.includes(item.id) ? 'Sudah hadir' : 'Hadir'} style={styles.grow} busy={marking === item.id}
+                <Action label="Pantau kehadiran" style={styles.grow} onPress={() => setMonitorId(item.id)} />
+                <Action label="Tutup sesi" variant="danger" style={styles.grow} onPress={() => requestAction(item, 'close')} />
+                <Action label={attendance.includes(item.id) ? 'Kehadiran saya tercatat' : 'Catat kehadiran saya'} variant="secondary" style={styles.grow} busy={marking === item.id}
                   disabled={attendance.includes(item.id) || Boolean(marking)} onPress={() => void mark(item)} />
               </> : null}
-            </View> : null}
+            </View> : <View style={[styles.actions, styles.sessionActions]}>
+              <Action label="Lihat rekap" variant="secondary" style={styles.grow} onPress={() => setMonitorId(item.id)} />
+            </View>}
           </View>
         ); }}
       />
@@ -234,10 +244,10 @@ export function SesiTab({ asistenId, kelasList, notificationSessionId }: SesiTab
           <View style={[surface.panel, styles.formGroup]}>
             {editingSesi ? <FieldGroup label="Kelas"><Text style={type.body}>{editingSesi.kelasNama} · {editingSesi.praktikum}</Text></FieldGroup>
               : <Dropdown label="Kelas" value={selectedKelasId} disabled={submitting}
-                options={availableClasses.map(row => ({ id: row.id, label: row.nama + ' · ' + row.praktikum }))}
-                onChange={setSelectedKelasId} />}
+                options={kelasList.map(row => ({ id: row.id, label: row.nama + ' · ' + row.praktikum }))}
+                onChange={id => { setSelectedKelasId(id); setLokasiId(kelasList.find(row => row.id === id)?.lokasiId ?? ''); }} />}
             <Dropdown label="Lokasi lab" value={lokasiId} disabled={submitting}
-              options={locations.map(row => ({ id: row.id, label: row.nama }))} onChange={setLokasiId} />
+              options={courseLocations.map(row => ({ id: row.id, label: row.nama }))} onChange={setLokasiId} />
           </View>
           <View style={[surface.panel, styles.formGroup]}>
             <Text accessibilityRole="header" style={type.heading}>Jadwal sesi</Text>
@@ -267,12 +277,21 @@ export function SesiTab({ asistenId, kelasList, notificationSessionId }: SesiTab
         </>}
       </Sheet>
 
+      {monitored ? (
+        <Sheet list visible title={`${monitored.praktikum} · ${monitored.kelasNama}`} onClose={() => setMonitorId('')}
+          footer={<Action label="Tutup pantauan" variant="secondary" onPress={() => setMonitorId('')} />}>
+          <SessionRecap key={monitored.id} sesi={monitored}
+            controls={<Text style={type.muted}>{monitored.tanggal} · {monitored.jamMulai}–{monitored.jamSelesai} · {monitored.lab}</Text>} />
+        </Sheet>
+      ) : null}
+
       {confirmation && action ? (
         <ConfirmSheet
           visible pending={actionPending} error={actionError}
           title={action.title}
-          message={`${confirmation.session.praktikum} · Kelas ${confirmation.session.kelasNama} · ${confirmation.session.tanggal}`}
+          message={`${confirmation.session.praktikum} · Kelas ${confirmation.session.kelasNama} · ${confirmation.session.tanggal}.${action.note}`}
           confirmLabel={action.label}
+          destructive={action.destructive}
           onCancel={() => setConfirmation(null)}
           onConfirm={() => void confirmAction()}
         />

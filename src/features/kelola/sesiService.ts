@@ -1,3 +1,4 @@
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import {
   collection,
   doc,
@@ -17,9 +18,9 @@ import {
   EMPTY_DAY, reserveMinutes, scheduleFromSelection, schedulesOverlap, validateSchedule,
   type Schedule, type ScheduleSelection,
 } from './schedule';
-import { effectiveSessionStatus, scheduledTime } from './sessionClock';
-import { mapFirebaseError } from '@/utils/firebaseError';
-import { auth, db } from '@/lib/firebase';
+import { plannedStartPassed, scheduledTime } from './sessionClock';
+import { mapCallableError, mapFirebaseError } from '@/utils/firebaseError';
+import { app, auth, db } from '@/lib/firebase';
 import type { Sesi, Result } from '@/types';
 
 export function subscribeSesiList(
@@ -64,11 +65,15 @@ function scheduleWindow(input: Schedule) {
   return { startAt: Timestamp.fromMillis(start), endAt: Timestamp.fromMillis(end) };
 }
 
-async function readLocation(tx: Transaction, id: string | undefined) {
+// Lab sesi harus aktif dan milik mata kuliah yang sama dengan kelasnya.
+async function readLocation(tx: Transaction, id: string | undefined, praktikum: string) {
   if (!id) return null;
   const location = (await tx.get(doc(db, 'lokasiPraktikum', id))).data();
-  return location && !location.archived && typeof location.nama === 'string' ? location.nama : null;
+  return location && !location.archived && location.praktikum === praktikum
+    && typeof location.nama === 'string' ? location.nama : null;
 }
+
+const INVALID_LOCATION = 'Pilih laboratorium aktif pada mata kuliah kelas ini.';
 
 function scheduleDay(uid: string, date: string) {
   return doc(db, 'users', uid, 'jadwalSesi', date);
@@ -83,7 +88,7 @@ function scheduleFailure(error: unknown, code: string) {
     return {
       ok: false as const,
       code: 'SCHEDULE_RESERVATION_DENIED',
-      message: 'Firestore menolak akses reservasi jadwal. Minta admin memeriksa Firestore Rules jadwal dan peran akun asisten.',
+      message: 'Firestore menolak akses reservasi jadwal. Minta pengelola aplikasi memeriksa Firestore Rules jadwal dan peran akun Asprak.',
     };
   }
   return { ok: false as const, code, message: mapFirebaseError(error) };
@@ -139,7 +144,7 @@ async function reserveSchedule(tx: Transaction, readDay: ReadDay, uid: string, i
     where('asistenId', '==', uid), where('tanggal', '==', data.tanggal)));
   const conflict = existing.docs.find(row => {
     const session = row.data() as Sesi;
-    return row.id !== id && !session.archived && schedulesOverlap(data, session);
+    return row.id !== id && !session.archived && session.status !== 'DIBATALKAN' && schedulesOverlap(data, session);
   })?.data() as Sesi | undefined;
   if (conflict) return 'Jadwal bentrok dengan sesi ' + conflict.praktikum
     + ' (' + conflict.jamMulai + '\u2013' + conflict.jamSelesai + ').';
@@ -169,10 +174,8 @@ export async function createSesi(input: ScheduleInput & { kelasId: string; asist
       if (!kelas || kelas.archived || kelas.asistenId !== uid) {
         return { ok: false, code: 'INVALID_CLASS', message: 'Kelas aktif milik asisten tidak ditemukan.' };
       }
-      const catalog = kelas.katalogId ? (await tx.get(doc(db, 'katalogKelas', kelas.katalogId))).data() : undefined;
-      if (!catalog || catalog.archived) return { ok: false, code: 'INVALID_CLASS', message: 'Pilih kelas yang terhubung dengan katalog aktif.' };
-      const lab = await readLocation(tx, input.lokasiId);
-      if (!lab) return { ok: false, code: 'INVALID_LOCATION', message: 'Pilih lokasi dari katalog aktif.' };
+      const lab = await readLocation(tx, input.lokasiId, kelas.praktikum);
+      if (!lab) return { ok: false, code: 'INVALID_LOCATION', message: INVALID_LOCATION };
       const conflict = await reserveSchedule(tx, readDay, uid, ref.id, schedule);
       if (conflict) return { ok: false, code: 'SESSION_CONFLICT', message: conflict };
       tx.set(ref, {
@@ -205,11 +208,11 @@ export async function updateSesi(id: string, uid: string, input: ScheduleInput):
     return await scheduleTransaction(async (tx, readDay) => {
       const ref = doc(db, 'sesi', id);
       const sesi = (await tx.get(ref)).data() as Sesi | undefined;
-      if (!sesi || sesi.asistenId !== uid || sesi.archived || effectiveSessionStatus(sesi) !== 'BELUM_DIBUKA') {
-        return { ok: false, code: 'INVALID_STATUS', message: 'Hanya jadwal aktif yang belum dibuka dapat diedit.' };
+      if (!sesi || sesi.asistenId !== uid || sesi.archived || sesi.status !== 'BELUM_DIBUKA' || plannedStartPassed(sesi)) {
+        return { ok: false, code: 'INVALID_STATUS', message: 'Hanya jadwal yang belum dibuka dan belum melewati jam mulai dapat diedit.' };
       }
-      const lab = await readLocation(tx, input.lokasiId);
-      if (!lab) return { ok: false, code: 'INVALID_LOCATION', message: 'Pilih lokasi dari katalog aktif.' };
+      const lab = await readLocation(tx, input.lokasiId, sesi.praktikum);
+      if (!lab) return { ok: false, code: 'INVALID_LOCATION', message: INVALID_LOCATION };
       const conflict = await reserveSchedule(tx, readDay, uid, id, schedule, sesi);
       if (conflict) return { ok: false, code: 'SESSION_CONFLICT', message: conflict };
       tx.update(ref, { ...schedule, ...window, lab, lokasiId: input.lokasiId, jadwalTerdaftar: true });
@@ -230,12 +233,25 @@ async function transition(id: string, uid: string, opening: boolean): Promise<Re
       const ref = doc(db, 'sesi', id);
       const sesi = (await tx.get(ref)).data() as Sesi | undefined;
       if (!sesi || sesi.asistenId !== uid || sesi.archived ||
-          (opening ? !!sesi.startAt || sesi.status !== 'BELUM_DIBUKA' : effectiveSessionStatus(sesi) !== 'DIBUKA')) {
+          (opening ? sesi.status !== 'BELUM_DIBUKA' : sesi.status !== 'DIBUKA')) {
         return { ok: false, code: 'INVALID_STATUS', message: 'Status atau pemilik sesi sudah berubah.' };
       }
+      let snapshot: Record<string, unknown> | undefined;
       if (opening) {
         const invalid = validateSchedule(sesi);
         if (invalid) return { ok: false, code: 'INVALID_INPUT', message: invalid };
+        // Kelas yang sudah berpindah penugasan tidak lagi terbaca oleh petugas sebelumnya.
+        const kelas = await tx.get(doc(db, 'kelas', sesi.kelasId)).catch(error => {
+          if ((error as { code?: string })?.code === 'permission-denied') return null;
+          throw error;
+        });
+        if (kelas?.data()?.asistenId !== uid) {
+          return { ok: false, code: 'NOT_ASSIGNED', message: 'Anda tidak lagi ditugaskan pada kelas sesi ini. Hubungi Aslab.' };
+        }
+        if (!(await tx.get(doc(db, 'pesertaSesi', id))).exists()) {
+          snapshot = { sesiId: id, kelasId: sesi.kelasId, asistenId: uid, praktikum: sesi.praktikum,
+            pesertaUids: kelas.data()?.pesertaUids, direkamPada: serverTimestamp() };
+        }
       }
       if (opening || sesi.slotTerdaftar) {
         const day = doc(db, 'users', uid, 'jadwalAktif', sesi.tanggal);
@@ -247,10 +263,11 @@ async function transition(id: string, uid: string, opening: boolean): Promise<Re
         }
         tx.set(day, { minutes: next, sesiId: id, opening });
       }
+      if (snapshot) tx.set(doc(db, 'pesertaSesi', id), snapshot);
       const now = new Date().toISOString();
       tx.update(ref, opening
-        ? { status: 'DIBUKA', openedAt: now, actualOpenedAt: now, slotTerdaftar: true }
-        : { status: 'DITUTUP', closedAt: now, actualClosedAt: now });
+        ? { status: 'DIBUKA', openedAt: now, actualOpenedAt: serverTimestamp(), slotTerdaftar: true }
+        : { status: 'DITUTUP', closedAt: now, actualClosedAt: serverTimestamp() });
       return { ok: true, data: undefined };
     });
   } catch (error) {
@@ -261,8 +278,19 @@ async function transition(id: string, uid: string, opening: boolean): Promise<Re
 export const openSesi = (id: string, uid: string) => transition(id, uid, true);
 export const closeSesi = (id: string, uid: string) => transition(id, uid, false);
 
+/** Pembatalan diperiksa backend: sesi harus belum dibuka dan belum memiliki presensi atau tagihan. */
+export async function cancelSesi(id: string, uid: string): Promise<Result> {
+  if (!uid || auth.currentUser?.uid !== uid) return { ok: false, code: 'INVALID_ASISTEN', message: 'Identitas asisten tidak sesuai.' };
+  try {
+    await httpsCallable(getFunctions(app, 'us-central1'), 'cancelSession')({ sesiId: id });
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return { ok: false, code: 'CANCEL_FAILED', message: mapCallableError(error) };
+  }
+}
+
 export async function markAssistantPresent(session: Sesi, uid: string): Promise<Result> {
-  if (auth.currentUser?.uid !== uid || session.asistenId !== uid || effectiveSessionStatus(session) !== 'DIBUKA') {
+  if (auth.currentUser?.uid !== uid || session.asistenId !== uid || session.status !== 'DIBUKA') {
     return { ok: false, code: 'INVALID_STATUS', message: 'Presensi asisten hanya tersedia saat sesi milik Anda terbuka.' };
   }
   const ref = doc(db, 'presensiAsisten', session.id);
